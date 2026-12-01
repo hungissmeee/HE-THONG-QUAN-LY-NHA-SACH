@@ -13,7 +13,6 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from ui.login import LoginWindow
 
-
 _APP = QApplication.instance() or QApplication([])
 
 __all__ = [name for name in globals() if not name.startswith("_")] + ["_APP"]
