@@ -141,7 +141,7 @@ class MainWindow(SidebarNavigationMixin, QMainWindow):
         # ==================================================
         # Lấy vai trò trước để các trang không được phép không chạy truy vấn
         # dữ liệu trong constructor.
-        self.load_employee_info()
+        # self.load_employee_info()
         all_page_keys = [
             key
             for group in self.sidebar_group_config
@@ -174,7 +174,6 @@ class MainWindow(SidebarNavigationMixin, QMainWindow):
         main_layout.addWidget(content)
 
         # Giao diện mặc định và phân quyền
-        self.apply_role_navigation()
         self.show_page("home")
 
 
@@ -226,28 +225,28 @@ class MainWindow(SidebarNavigationMixin, QMainWindow):
     # ==================================================
     # THÔNG TIN NHÂN VIÊN
     # ==================================================
-    def load_employee_info(self):
-        """Tải thông tin tài khoản qua Service, không truy vấn SQL tại UI."""
-        username = str(self.db.username or "").strip()
-        try:
-            employee = self.employee_service.get_employee(username)
-            if employee:
-                manv, tennv, vaitro, sdt = employee
-                self.employee_role = vaitro or ""
-                self.account_name.setText(str(tennv or username))
-                self.account_id.setText(f"Mã NV: {manv or username}")
-                self.account_role.setText(f"Vai trò: {vaitro or 'Chưa cập nhật'}")
-                self.account_phone.setText(f"SĐT: {sdt or 'Chưa cập nhật'}")
-            else:
-                self.account_name.setText(username or "Tài khoản")
-                self.account_id.setText("Chưa có hồ sơ nhân viên")
-                self.account_role.setText("MANV chưa khớp tài khoản")
-                self.account_phone.setText("")
-        except Exception as error:
-            self.account_name.setText(username or "Tài khoản")
-            self.account_id.setText("Không thể tải thông tin tài khoản")
-            self.account_role.setText("Vui lòng thử lại hoặc liên hệ quản trị viên.")
-            self.account_phone.setText("")
+    # def load_employee_info(self):
+    #     """Tải thông tin tài khoản qua Service, không truy vấn SQL tại UI."""
+    #     username = str(self.db.username or "").strip()
+    #     try:
+    #         employee = self.employee_service.get_employee(username)
+    #         if employee:
+    #             manv, tennv, vaitro, sdt = employee
+    #             self.employee_role = vaitro or ""
+    #             self.account_name.setText(str(tennv or username))
+    #             self.account_id.setText(f"Mã NV: {manv or username}")
+    #             self.account_role.setText(f"Vai trò: {vaitro or 'Chưa cập nhật'}")
+    #             self.account_phone.setText(f"SĐT: {sdt or 'Chưa cập nhật'}")
+    #         else:
+    #             self.account_name.setText(username or "Tài khoản")
+    #             self.account_id.setText("Chưa có hồ sơ nhân viên")
+    #             self.account_role.setText("MANV chưa khớp tài khoản")
+    #             self.account_phone.setText("")
+    #     except Exception as error:
+    #         self.account_name.setText(username or "Tài khoản")
+    #         self.account_id.setText("Không thể tải thông tin tài khoản")
+    #         self.account_role.setText("Vui lòng thử lại hoặc liên hệ quản trị viên.")
+    #         self.account_phone.setText("")
 
     def logout(self):
         """Đăng xuất, đóng phiên kết nối và trả người dùng về cửa sổ đăng nhập."""
