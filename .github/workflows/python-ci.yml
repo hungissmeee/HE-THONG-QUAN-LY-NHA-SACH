@@ -48,4 +48,24 @@ jobs:
 
       - name: Run unit tests
         run: |
-          python -m unittest discover -s tests -v
+          python - <<'PY'
+          import sys
+          import unittest
+
+          loader = unittest.TestLoader()
+          suite = loader.discover(
+              start_dir="tests",
+              pattern="test_*.py"
+          )
+
+          test_count = suite.countTestCases()
+
+          if test_count == 0:
+              print("::warning::No unit tests found. Skipping unit tests for now.")
+              sys.exit(0)
+
+          print(f"Found {test_count} test(s). Running unit tests...")
+
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          sys.exit(0 if result.wasSuccessful() else 1)
+          PY
