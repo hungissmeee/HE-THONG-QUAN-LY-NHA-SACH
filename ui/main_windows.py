@@ -9,6 +9,7 @@ from PySide6.QtCore import Qt
 from ui.sidebar_navigation import SidebarNavigationMixin
 
 
+from ui.nhan_vien import EmployeeWindow
 from ui.permissions import allowed_pages_for_user
 
 class MainWindow(SidebarNavigationMixin, QMainWindow):
@@ -56,6 +57,12 @@ class MainWindow(SidebarNavigationMixin, QMainWindow):
                 "key": "overview",
                 "title": "TỔNG QUAN",
                 "pages": ["home"],
+                "expanded": True,
+            },
+            {
+                "key": "people",
+                "title": "QUẢN LÝ NHÂN SỰ",
+                "pages": ["employees"],
                 "expanded": True,
             }
         ]
@@ -168,6 +175,11 @@ class MainWindow(SidebarNavigationMixin, QMainWindow):
                 self.add_lazy_page(key, title, factory)
 
         add_allowed_page("home", "Tổng quan", self.create_home_page, eager=True)
+        # Trang nhân viên và quản lý tài khoản chỉ dành cho Admin.
+        if str(self.db.username or "").strip().casefold() == "admin":
+            add_allowed_page(
+                "employees", "Nhân viên", lambda: EmployeeWindow(self.db)
+            )
 
         # Ghép giao diện
         main_layout.addWidget(sidebar)
