@@ -7,6 +7,8 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 from ui.sidebar_navigation import SidebarNavigationMixin
+
+
 from ui.permissions import allowed_pages_for_user
 
 class MainWindow(SidebarNavigationMixin, QMainWindow):
@@ -55,7 +57,7 @@ class MainWindow(SidebarNavigationMixin, QMainWindow):
                 "title": "TỔNG QUAN",
                 "pages": ["home"],
                 "expanded": True,
-            },
+            }
         ]
 
         self.nav_group_widgets = {}
@@ -141,7 +143,6 @@ class MainWindow(SidebarNavigationMixin, QMainWindow):
         # ==================================================
         # Lấy vai trò trước để các trang không được phép không chạy truy vấn
         # dữ liệu trong constructor.
-        # self.load_employee_info()
         all_page_keys = [
             key
             for group in self.sidebar_group_config
@@ -168,7 +169,6 @@ class MainWindow(SidebarNavigationMixin, QMainWindow):
 
         add_allowed_page("home", "Tổng quan", self.create_home_page, eager=True)
 
-
         # Ghép giao diện
         main_layout.addWidget(sidebar)
         main_layout.addWidget(content)
@@ -181,6 +181,13 @@ class MainWindow(SidebarNavigationMixin, QMainWindow):
     # TẠO CÁC NHÓM SIDEBAR (NHÓM ĐƯỢC KHAI BÁO TRONG CODE)
     # ==================================================
 
+    @staticmethod
+    def _refresh_page_data(page):
+        """Tải lại dữ liệu khi người dùng quay lại trang chức năng."""
+        if isinstance(page, CatalogPage):
+            page.load_data()
+        elif isinstance(page, ProductWindow):
+            page.load_products()
 
     # ==================================================
     # TRANG TỔNG QUAN
@@ -222,32 +229,6 @@ class MainWindow(SidebarNavigationMixin, QMainWindow):
 
 
 
-    # ==================================================
-    # THÔNG TIN NHÂN VIÊN
-    # ==================================================
-    # def load_employee_info(self):
-    #     """Tải thông tin tài khoản qua Service, không truy vấn SQL tại UI."""
-    #     username = str(self.db.username or "").strip()
-    #     try:
-    #         employee = self.employee_service.get_employee(username)
-    #         if employee:
-    #             manv, tennv, vaitro, sdt = employee
-    #             self.employee_role = vaitro or ""
-    #             self.account_name.setText(str(tennv or username))
-    #             self.account_id.setText(f"Mã NV: {manv or username}")
-    #             self.account_role.setText(f"Vai trò: {vaitro or 'Chưa cập nhật'}")
-    #             self.account_phone.setText(f"SĐT: {sdt or 'Chưa cập nhật'}")
-    #         else:
-    #             self.account_name.setText(username or "Tài khoản")
-    #             self.account_id.setText("Chưa có hồ sơ nhân viên")
-    #             self.account_role.setText("MANV chưa khớp tài khoản")
-    #             self.account_phone.setText("")
-    #     except Exception as error:
-    #         self.account_name.setText(username or "Tài khoản")
-    #         self.account_id.setText("Không thể tải thông tin tài khoản")
-    #         self.account_role.setText("Vui lòng thử lại hoặc liên hệ quản trị viên.")
-    #         self.account_phone.setText("")
-
     def logout(self):
         """Đăng xuất, đóng phiên kết nối và trả người dùng về cửa sổ đăng nhập."""
         confirm = QMessageBox.question(
@@ -271,7 +252,3 @@ class MainWindow(SidebarNavigationMixin, QMainWindow):
             self.login_window.activateWindow()
 
         self.close()
-
-    # ==================================================
-    # PHÂN QUYỀN SIDEBAR THEO VAI TRÒ
-    # ==================================================
