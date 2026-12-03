@@ -74,6 +74,22 @@ class EmployeeServiceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Số điện thoại"):
             self.service.create_employee(data)
 
+    def test_update_role_normalizes_employee_code(self):
+        self.service.update_employee_role(" NV003 ", "Kế toán")
+        self.assertEqual(self.repository.updated_role, ("NV003", "Kế toán"))
+
+    def test_account_status_requires_boolean(self):
+        with self.assertRaisesRegex(ValueError, "Trạng thái"):
+            self.service.set_account_enabled("NV003", 1)
+
+    def test_account_status_delegates_valid_value(self):
+        self.service.set_account_enabled(" NV003 ", False)
+        self.assertEqual(self.repository.account_status, ("NV003", False))
+
+    def test_delete_account_normalizes_code(self):
+        self.service.delete_account(" NV003 ")
+        self.assertEqual(self.repository.deleted, "NV003")
+
 
 class FakeCursor:
     def __init__(self, disabled_state=None):

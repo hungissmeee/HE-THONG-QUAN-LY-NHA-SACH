@@ -16,6 +16,9 @@ class SanPhamService:
     def list_products(self, keyword=""):
         return self.repository.list_products(keyword)
 
+    def get_permissions(self):
+        return self.repository.get_permissions()
+
     def get_lookup_data(self, **selected):
         return self.repository.get_lookup_data(**selected)
 
