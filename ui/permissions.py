@@ -42,6 +42,21 @@ def allowed_pages_for_user(username, employee_role, role_page_access, all_page_k
     return set(allowed)
 
 
+def current_employee_role(db):
+    """Lấy vai trò của tài khoản đang đăng nhập; không suy đoán khi lỗi."""
+    username = str(getattr(db, "username", "") or "").strip()
+    if is_admin_account(username):
+        return "Quản trị hệ thống"
+    if not username:
+        return ""
+    try:
+        from core.nhan_vien.repository import NhanVienRepository
+
+        employee = NhanVienRepository(db).get_employee(username)
+        return str(employee[2] or "").strip() if employee else ""
+    except Exception:
+        return ""
+
 
 def can_access_page(username, employee_role, page_key):
     """Kiểm tra quyền mở phân hệ theo chính sách sidebar."""
@@ -57,3 +72,9 @@ def can_access_page(username, employee_role, page_key):
     )
     return str(page_key or "").strip() in allowed
 
+
+def can_view_page(db, page_key):
+    """Kiểm tra quyền mở trang đích của liên kết."""
+    username = str(getattr(db, "username", "") or "").strip()
+    role = current_employee_role(db)
+    return can_access_page(username, role, page_key)

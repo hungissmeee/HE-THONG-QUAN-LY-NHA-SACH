@@ -42,6 +42,10 @@ class EmployeeWindow(QWidget):
 
         self.stack.addWidget(self.list_page)
 
+        # Chỉ admin mới có giao diện thêm nhân viên
+        if self.is_admin:
+            self.add_page = self.create_add_page()
+            self.stack.addWidget(self.add_page)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -70,6 +74,15 @@ class EmployeeWindow(QWidget):
 
         top_layout.addWidget(title)
         top_layout.addStretch()
+
+        # Nút thêm nhân viên - chỉ admin
+        if self.is_admin:
+
+            add_button = QPushButton("+ Thêm nhân viên")
+            add_button.setObjectName("primaryButton")
+            add_button.clicked.connect(self.show_add_page)
+
+            top_layout.addWidget(add_button)
 
         # Nút làm mới
         refresh_button = QPushButton("Làm mới")
@@ -173,3 +186,172 @@ class EmployeeWindow(QWidget):
             QMessageBox.critical(
                 self, "Lỗi", f"Không thể tải danh sách nhân viên!\\n{error}"
             )
+
+    def create_add_page(self):
+        """Tạo biểu mẫu nhập thông tin và cấp tài khoản SQL Server cho nhân viên mới."""
+
+        page = QWidget()
+        layout = QVBoxLayout(page)
+
+        title = QLabel("THÊM NHÂN VIÊN")
+        title.setStyleSheet("""
+            font-size: 20px;
+            font-weight: bold;
+        """)
+
+        description = QLabel(
+            "Tạo tài khoản đăng nhập SQL Server cho nhân viên mới."
+        )
+
+        # Các trường thông tin
+        self.manv = QLineEdit()
+        self.manv.setPlaceholderText("Mã nhân viên được tạo tự động")
+        self.manv.setMaxLength(20)
+        self.manv.setReadOnly(True)
+
+        self.tennv = QLineEdit()
+        self.tennv.setPlaceholderText("Nhập họ tên")
+        self.tennv.setMaxLength(100)
+
+        self.vaitro = QComboBox()
+
+        self.vaitro.addItem("-- Chọn vai trò --")
+
+        self.vaitro.addItems([
+            "Quản lý",
+            "Thu ngân",
+            "Nhân viên kho",
+            "Kế toán"
+        ])
+
+        self.sdt = QLineEdit()
+        self.sdt.setPlaceholderText("Nhập số điện thoại")
+        self.sdt.setMaxLength(15)
+
+        self.password = QLineEdit()
+        self.password.setPlaceholderText("Nhập mật khẩu")
+        self.password.setEchoMode(
+            QLineEdit.EchoMode.Password
+        )
+
+        self.confirm_password = QLineEdit()
+        self.confirm_password.setPlaceholderText(
+            "Xác nhận mật khẩu"
+        )
+        self.confirm_password.setEchoMode(
+            QLineEdit.EchoMode.Password
+        )
+
+        # Form
+        form = QFormLayout()
+        form.setSpacing(15)
+
+        form.addRow("Mã nhân viên:", self.manv)
+        form.addRow("Họ tên:", self.tennv)
+        form.addRow("Vai trò:", self.vaitro)
+        form.addRow("Số điện thoại:", self.sdt)
+        form.addRow("Mật khẩu:", self.password)
+        form.addRow(
+            "Xác nhận mật khẩu:",
+            self.confirm_password
+        )
+
+        # Nút
+        button_layout = QHBoxLayout()
+
+        save_button = QPushButton("Tạo tài khoản")
+        save_button.setObjectName("primaryButton")
+        save_button.clicked.connect(self.create_employee)
+
+        back_button = QPushButton("Quay lại")
+        back_button.clicked.connect(self.show_list_page)
+
+        button_layout.addWidget(save_button)
+        button_layout.addWidget(back_button)
+
+        layout.addWidget(title)
+        layout.addWidget(description)
+        layout.addSpacing(20)
+        layout.addLayout(form)
+        layout.addSpacing(15)
+        layout.addLayout(button_layout)
+        layout.addStretch()
+
+        self.refresh_employee_code()
+        return page
+
+    # ======================================
+    # TẠO NHÂN VIÊN VÀ TÀI KHOẢN SQL
+    # ======================================
+
+    def create_employee(self):
+        """Kiểm tra biểu mẫu và tạo hồ sơ/tài khoản qua Service."""
+        if not self.is_admin:
+            QMessageBox.warning(self, "Từ chối", "Chỉ admin được tạo nhân viên!")
+            return
+        try:
+            employee_code = self.service.create_employee({
+                "name": self.tennv.text(),
+                "role": self.vaitro.currentText() if self.vaitro.currentIndex() > 0 else "",
+                "phone": self.sdt.text(),
+                "password": self.password.text(),
+                "confirm_password": self.confirm_password.text(),
+            })
+            QMessageBox.information(
+                self, "Thành công",
+                f"Đã tạo nhân viên {employee_code} và tài khoản thành công!"
+            )
+            self.clear_form()
+            self.show_list_page()
+            self.load_employees()
+        except (ValueError, PermissionError) as error:
+            QMessageBox.warning(self, "Không thể tạo nhân viên", str(error))
+        except Exception as error:
+            QMessageBox.critical(
+                self, "Lỗi tạo nhân viên",
+                f"{error}\n\nGiao dịch đã được hoàn tác."
+            )
+
+    def show_add_page(self):
+        """Chuyển sang biểu mẫu tạo nhân viên sau khi kiểm tra quyền."""
+
+        if not self.is_admin:
+            return
+
+        self.refresh_employee_code()
+        self.stack.setCurrentIndex(1)
+
+    def show_list_page(self):
+        """Quay lại trang danh sách nhân viên."""
+
+        self.stack.setCurrentIndex(0)
+
+    # ======================================
+    # XÓA DỮ LIỆU FORM
+    # ======================================
+
+    def _next_employee_code(self, cursor, lock_table=False):
+        """Giữ API tương thích; quy tắc sinh mã thuộc Repository."""
+        return NhanVienRepository._next_employee_code(cursor, lock_table)
+
+    def refresh_employee_code(self):
+        """Hiển thị mã nhân viên dự kiến do Service/Repository sinh."""
+        if not hasattr(self, "manv"):
+            return
+        try:
+            self.manv.setText(self.service.preview_next_employee_code())
+        except Exception as error:
+            self.manv.setText("Không tạo được mã")
+            QMessageBox.warning(
+                self, "Không thể tạo mã nhân viên", str(error)
+            )
+
+    def clear_form(self):
+        """Xóa các trường nhập và tạo lại mã nhân viên dự kiến."""
+
+        self.tennv.clear()
+        self.vaitro.setCurrentIndex(0)
+        self.sdt.clear()
+        self.password.clear()
+        self.confirm_password.clear()
+        self.refresh_employee_code()

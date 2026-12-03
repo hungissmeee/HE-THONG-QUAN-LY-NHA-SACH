@@ -12,6 +12,8 @@ from PySide6.QtWidgets import QApplication
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from ui.login import LoginWindow
+from core.nhan_vien import NhanVienRepository
+from core.nhan_vien import NhanVienService
 
 _APP = QApplication.instance() or QApplication([])
 
