@@ -7,8 +7,11 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 from ui.sidebar_navigation import SidebarNavigationMixin
+from core.nhan_vien.repository import NhanVienRepository
+from core.nhan_vien.service import NhanVienService
 
 from ui.san_pham import ProductWindow
+from ui.doi_mat_khau import ChangePasswordDialog
 from ui.nhan_vien import EmployeeWindow
 from ui.permissions import allowed_pages_for_user
 
@@ -37,7 +40,7 @@ class MainWindow(SidebarNavigationMixin, QMainWindow):
         self.employee_role = ""
         self.db = db
         self.login_window = login_window
-        # self.employee_service = NhanVienService(NhanVienRepository(db))
+        self.employee_service = NhanVienService(NhanVienRepository(db))
 
         self.setWindowTitle("Hệ thống quản lý nhà sách")
         self.resize(1600, 750)
@@ -130,6 +133,43 @@ class MainWindow(SidebarNavigationMixin, QMainWindow):
         self.sidebar_scroll.setWidget(self.nav_container)
         sidebar_layout.addWidget(self.sidebar_scroll, 1)
 
+        # Nút đổi mật khẩu
+        self.password_button = QPushButton("Đổi mật khẩu")
+        self.password_button.setObjectName("passwordButton")
+        self.password_button.clicked.connect(self.open_change_password)
+        sidebar_layout.addWidget(self.password_button)
+
+        # Thông tin tài khoản
+        self.user_profile = QWidget()
+        self.user_profile.setObjectName("userProfile")
+
+        profile_layout = QVBoxLayout(self.user_profile)
+        profile_layout.setContentsMargins(10, 10, 10, 10)
+        profile_layout.setSpacing(5)
+
+        self.account_name = QLabel("Đang tải...")
+        self.account_name.setObjectName("accountName")
+
+        self.account_id = QLabel()
+        self.account_id.setObjectName("accountInfo")
+
+        self.account_role = QLabel()
+        self.account_role.setObjectName("accountInfo")
+
+        self.account_phone = QLabel()
+        self.account_phone.setObjectName("accountInfo")
+
+        profile_layout.addWidget(self.account_name)
+        profile_layout.addWidget(self.account_id)
+        profile_layout.addWidget(self.account_role)
+        profile_layout.addWidget(self.account_phone)
+        sidebar_layout.addWidget(self.user_profile)
+
+        # Nút đăng xuất
+        self.logout_button = QPushButton("Đăng xuất")
+        self.logout_button.setObjectName("logoutButton")
+        self.logout_button.clicked.connect(self.logout)
+        sidebar_layout.addWidget(self.logout_button)
 
         # ==================================================
         # KHU VỰC HIỂN THỊ BÊN PHẢI
@@ -156,6 +196,7 @@ class MainWindow(SidebarNavigationMixin, QMainWindow):
         # ==================================================
         # Lấy vai trò trước để các trang không được phép không chạy truy vấn
         # dữ liệu trong constructor.
+        self.load_employee_info()
         all_page_keys = [
             key
             for group in self.sidebar_group_config
@@ -193,6 +234,7 @@ class MainWindow(SidebarNavigationMixin, QMainWindow):
         main_layout.addWidget(content)
 
         # Giao diện mặc định và phân quyền
+        self.apply_role_navigation()
         self.show_page("home")
 
 
@@ -246,7 +288,39 @@ class MainWindow(SidebarNavigationMixin, QMainWindow):
         layout.addWidget(label)
         return page
 
+    # ==================================================
+    # ĐỔI MẬT KHẨU
+    # ==================================================
+    def open_change_password(self):
+        """Mở hộp thoại đổi mật khẩu cho tài khoản hiện tại."""
+        dialog = ChangePasswordDialog(self.db, self)
+        dialog.exec()
 
+    # ==================================================
+    # THÔNG TIN NHÂN VIÊN
+    # ==================================================
+    def load_employee_info(self):
+        """Tải thông tin tài khoản qua Service, không truy vấn SQL tại UI."""
+        username = str(self.db.username or "").strip()
+        try:
+            employee = self.employee_service.get_employee(username)
+            if employee:
+                manv, tennv, vaitro, sdt = employee
+                self.employee_role = vaitro or ""
+                self.account_name.setText(str(tennv or username))
+                self.account_id.setText(f"Mã NV: {manv or username}")
+                self.account_role.setText(f"Vai trò: {vaitro or 'Chưa cập nhật'}")
+                self.account_phone.setText(f"SĐT: {sdt or 'Chưa cập nhật'}")
+            else:
+                self.account_name.setText(username or "Tài khoản")
+                self.account_id.setText("Chưa có hồ sơ nhân viên")
+                self.account_role.setText("MANV chưa khớp tài khoản")
+                self.account_phone.setText("")
+        except Exception as error:
+            self.account_name.setText(username or "Tài khoản")
+            self.account_id.setText("Không thể tải thông tin tài khoản")
+            self.account_role.setText("Vui lòng thử lại hoặc liên hệ quản trị viên.")
+            self.account_phone.setText("")
 
     def logout(self):
         """Đăng xuất, đóng phiên kết nối và trả người dùng về cửa sổ đăng nhập."""
