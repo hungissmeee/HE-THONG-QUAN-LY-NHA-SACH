@@ -102,6 +102,82 @@ class SanPhamRepository:
         finally:
             cursor.close()
 
+    def get_lookup_data(self, selected_publisher=None, selected_brand=None,
+                        selected_authors=None, selected_genres=None):
+        """Lấy danh mục hoạt động và giữ các liên kết đã xóa mềm của sản phẩm cũ."""
+        conn = self._connection()
+        cursor = conn.cursor()
+        selected_authors = set(selected_authors or ())
+        selected_genres = set(selected_genres or ())
+        try:
+            if selected_publisher is None:
+                cursor.execute("""
+                    SELECT MANXB, TENNXB, ISNULL(IS_DELETED, 0)
+                    FROM dbo.NHA_XUAT_BAN
+                    WHERE ISNULL(IS_DELETED, 0) = 0 ORDER BY TENNXB
+                """)
+            else:
+                cursor.execute("""
+                    SELECT MANXB, TENNXB, ISNULL(IS_DELETED, 0)
+                    FROM dbo.NHA_XUAT_BAN
+                    WHERE ISNULL(IS_DELETED, 0) = 0 OR MANXB = ?
+                    ORDER BY TENNXB
+                """, selected_publisher)
+            publishers = cursor.fetchall()
+
+            if selected_authors:
+                marks = ",".join("?" for _ in selected_authors)
+                cursor.execute(f"""
+                    SELECT MATG, TENTG, ISNULL(IS_DELETED, 0)
+                    FROM dbo.TAC_GIA
+                    WHERE ISNULL(IS_DELETED, 0) = 0 OR MATG IN ({marks})
+                    ORDER BY TENTG
+                """, tuple(selected_authors))
+            else:
+                cursor.execute("""
+                    SELECT MATG, TENTG, ISNULL(IS_DELETED, 0)
+                    FROM dbo.TAC_GIA
+                    WHERE ISNULL(IS_DELETED, 0) = 0 ORDER BY TENTG
+                """)
+            authors = cursor.fetchall()
+
+            if selected_genres:
+                marks = ",".join("?" for _ in selected_genres)
+                cursor.execute(f"""
+                    SELECT MATL, TENTL, ISNULL(IS_DELETED, 0)
+                    FROM dbo.THE_LOAI
+                    WHERE ISNULL(IS_DELETED, 0) = 0 OR MATL IN ({marks})
+                    ORDER BY TENTL
+                """, tuple(selected_genres))
+            else:
+                cursor.execute("""
+                    SELECT MATL, TENTL, ISNULL(IS_DELETED, 0)
+                    FROM dbo.THE_LOAI
+                    WHERE ISNULL(IS_DELETED, 0) = 0 ORDER BY TENTL
+                """)
+            genres = cursor.fetchall()
+
+            if selected_brand is None:
+                cursor.execute("""
+                    SELECT MATH, TENTH, ISNULL(IS_DELETED, 0)
+                    FROM dbo.THUONG_HIEU
+                    WHERE ISNULL(IS_DELETED, 0) = 0 ORDER BY TENTH
+                """)
+            else:
+                cursor.execute("""
+                    SELECT MATH, TENTH, ISNULL(IS_DELETED, 0)
+                    FROM dbo.THUONG_HIEU
+                    WHERE ISNULL(IS_DELETED, 0) = 0 OR MATH = ?
+                    ORDER BY TENTH
+                """, selected_brand)
+            brands = cursor.fetchall()
+
+            return {
+                "publishers": publishers, "authors": authors,
+                "genres": genres, "brands": brands,
+            }
+        finally:
+            cursor.close()
 
     def get_permissions(self):
         """Đọc quyền SQL của phiên Desktop cho các thao tác sản phẩm."""
@@ -146,5 +222,162 @@ class SanPhamRepository:
                 "can_delete": bool(row[2]),
                 "can_edit_sale_price": bool(row[3]),
             }
+        finally:
+            cursor.close()
+
+    @staticmethod
+    def _next_product_code(cursor, lock_table=False):
+        """Sinh mã SP theo hậu tố lớn nhất, tính cả sản phẩm đã xóa mềm."""
+        table_hint = " WITH (TABLOCKX, HOLDLOCK)" if lock_table else ""
+        cursor.execute(f"""
+            SELECT COALESCE(
+                MAX(TRY_CONVERT(BIGINT, SUBSTRING(MASP, 3, 18))),
+                0
+            )
+            FROM dbo.SAN_PHAM{table_hint}
+            WHERE UPPER(LEFT(MASP, 2)) = 'SP'
+              AND TRY_CONVERT(BIGINT, SUBSTRING(MASP, 3, 18)) IS NOT NULL
+        """)
+        code = f"SP{int(cursor.fetchone()[0] or 0) + 1:03d}"
+        if len(code) > 20:
+            raise ValueError("Đã vượt giới hạn độ dài mã sản phẩm (20 ký tự).")
+        return code
+
+    def preview_next_product_code(self):
+        conn = self._connection()
+        cursor = conn.cursor()
+        try:
+            code = self._next_product_code(cursor)
+            conn.commit()
+            return code
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            cursor.close()
+
+    def save_product(self, data, product_code=None):
+        """Thêm hoặc cập nhật sản phẩm cùng subtype và liên kết trong một transaction."""
+        conn = self._connection()
+        cursor = conn.cursor()
+        try:
+            code = str(product_code or "").strip()
+            if not code:
+                code = self._next_product_code(cursor, lock_table=True)
+
+            before_product = None
+            if product_code:
+                cursor.execute("""
+                    SELECT TENSP, BARCODE, DVT, GIABAN, VAT, ISNULL(IS_DELETED, 0)
+                    FROM dbo.SAN_PHAM WITH (UPDLOCK, HOLDLOCK)
+                    WHERE MASP = ?
+                """, code)
+                row_before = cursor.fetchone()
+                if row_before is None:
+                    raise LookupError("Sản phẩm không tồn tại hoặc đã bị xóa mềm!")
+                before_product = {
+                    "TENSP": row_before[0],
+                    "BARCODE": row_before[1],
+                    "DVT": row_before[2],
+                    "GIABAN": row_before[3],
+                    "VAT": row_before[4],
+                    "IS_DELETED": row_before[5],
+                }
+
+            barcode = data.get("barcode") or None
+            if barcode:
+                cursor.execute("""
+                    SELECT TOP (1) MASP
+                    FROM dbo.SAN_PHAM
+                    WHERE BARCODE = ? AND MASP <> ?
+                """, barcode, code)
+                duplicate = cursor.fetchone()
+                if duplicate is not None:
+                    raise ValueError(
+                        f"Mã vạch {barcode} đã được gán cho sản phẩm {duplicate[0]}."
+                    )
+
+            if product_code:
+                can_update_sale_price = cursor.execute("""
+                    SELECT HAS_PERMS_BY_NAME(
+                        'dbo.SAN_PHAM', 'OBJECT', 'UPDATE', 'GIABAN', 'COLUMN'
+                    )
+                """).fetchone()[0] == 1
+                if can_update_sale_price:
+                    cursor.execute("""
+                        UPDATE dbo.SAN_PHAM
+                        SET TENSP = ?, BARCODE = ?, DVT = ?, GIABAN = ?, VAT = ?
+                        OUTPUT inserted.MASP
+                        WHERE MASP = ? AND ISNULL(IS_DELETED, 0) = 0
+                    """, data["tensp"], barcode, data["dvt"], data["giaban"],
+                         data["vat"], code)
+                else:
+                    # Nhan vien kho duoc sua thong tin san pham nhung khong sua gia ban.
+                    cursor.execute("""
+                        UPDATE dbo.SAN_PHAM
+                        SET TENSP = ?, BARCODE = ?, DVT = ?, VAT = ?
+                        OUTPUT inserted.MASP
+                        WHERE MASP = ? AND ISNULL(IS_DELETED, 0) = 0
+                    """, data["tensp"], barcode, data["dvt"], data["vat"], code)
+                if cursor.fetchone() is None:
+                    raise LookupError("Sản phẩm không tồn tại hoặc đã bị xóa mềm!")
+
+                if data["product_type"] == "book":
+                    cursor.execute("""
+                        UPDATE dbo.SACH
+                        SET ISBN = ?, NAMXB = ?, MANXB = ?
+                        WHERE MASP = ?
+                    """, data.get("isbn"), data.get("namxb"), data.get("manxb"), code)
+                    cursor.execute("DELETE FROM dbo.THUOC_TG WHERE MASP = ?", code)
+                    for author_code in data.get("authors", []):
+                        cursor.execute(
+                            "INSERT INTO dbo.THUOC_TG (MATG, MASP) VALUES (?, ?)",
+                            author_code, code
+                        )
+                    cursor.execute("DELETE FROM dbo.THUOC_TL WHERE MASP = ?", code)
+                    for genre_code in data.get("genres", []):
+                        cursor.execute(
+                            "INSERT INTO dbo.THUOC_TL (MATL, MASP) VALUES (?, ?)",
+                            genre_code, code
+                        )
+                else:
+                    cursor.execute("""
+                        UPDATE dbo.SAN_PHAM_KHAC
+                        SET NGAYSX = ?, MATH = ?
+                        WHERE MASP = ?
+                    """, data.get("ngaysx"), data.get("math"), code)
+            else:
+                cursor.execute("""
+                    INSERT INTO dbo.SAN_PHAM
+                        (MASP, TENSP, BARCODE, DVT, GIANHAP, GIABAN, SLTON, VAT, IS_DELETED)
+                    VALUES (?, ?, ?, ?, 0, ?, 0, ?, 0)
+                """, code, data["tensp"], barcode, data["dvt"], data["giaban"], data["vat"])
+
+                if data["product_type"] == "book":
+                    cursor.execute("""
+                        INSERT INTO dbo.SACH (MASP, ISBN, NAMXB, MANXB)
+                        VALUES (?, ?, ?, ?)
+                    """, code, data.get("isbn"), data.get("namxb"), data.get("manxb"))
+                    for author_code in data.get("authors", []):
+                        cursor.execute(
+                            "INSERT INTO dbo.THUOC_TG (MATG, MASP) VALUES (?, ?)",
+                            author_code, code
+                        )
+                    for genre_code in data.get("genres", []):
+                        cursor.execute(
+                            "INSERT INTO dbo.THUOC_TL (MATL, MASP) VALUES (?, ?)",
+                            genre_code, code
+                        )
+                else:
+                    cursor.execute("""
+                        INSERT INTO dbo.SAN_PHAM_KHAC (MASP, NGAYSX, MATH)
+                        VALUES (?, ?, ?)
+                    """, code, data.get("ngaysx"), data.get("math"))
+
+            conn.commit()
+            return code
+        except Exception:
+            conn.rollback()
+            raise
         finally:
             cursor.close()
