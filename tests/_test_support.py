@@ -12,8 +12,13 @@ from PySide6.QtWidgets import QApplication
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from ui.login import LoginWindow
+
 from core.nhan_vien import NhanVienRepository
 from core.nhan_vien import NhanVienService
+from core.san_pham.repository import SanPhamRepository
+from core.san_pham.service import SanPhamService
+from ui.san_pham.bieu_mau import ProductFormDialog
+from ui.san_pham.tim_kiem import find_matching_product_codes
 
 _APP = QApplication.instance() or QApplication([])
 
