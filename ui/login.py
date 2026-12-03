@@ -129,11 +129,12 @@ class LoginWindow(QWidget):
             )
             self.main_window.show()
             self.hide()
-        except Exception:
+        except Exception as Error:
             self.db.close()
             self.main_window = None
             QMessageBox.critical(
                 self, "Không thể mở hệ thống",
-                "Đăng nhập thành công nhưng không thể tải dữ liệu khởi tạo. "
+                "Đăng nhập thành công nhưng không thể tải dữ liệu khởi tạo.\n\n"
+                f"Chi tiết lỗi: {str(Error)}\n\n"
                 "Vui lòng kiểm tra quyền truy cập cơ sở dữ liệu hoặc liên hệ quản trị viên."
             )

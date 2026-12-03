@@ -235,3 +235,28 @@ class SidebarNavigationMixin:
             if not self.nav_group_state.get(group_key, False):
                 self.nav_group_widgets[group_key]["header"].setChecked(True)
                 self.toggle_nav_group(group_key, True)
+
+    def apply_role_navigation(self):
+        """Áp dụng danh sách trang được phép dựa trên vai trò nhân viên hiện tại."""
+        allowed = allowed_pages_for_user(
+            self.db.username,
+            self.employee_role,
+            self.ROLE_PAGE_ACCESS,
+            self.nav_buttons.keys(),
+        )
+
+        for key, button in self.nav_buttons.items():
+            button.setVisible(key in allowed)
+
+        self._refresh_sidebar_groups()
+
+        current_key = next(
+            (
+                key for key, page in self.danh_sachs.items()
+                if page is self.stack.currentWidget()
+            ),
+            None,
+        )
+
+        if current_key not in allowed:
+            self.show_page("home")

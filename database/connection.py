@@ -61,6 +61,46 @@ class Database:
         """Trả về kết nối hiện tại để các màn hình thực hiện truy vấn."""
         return self.conn
 
+    def change_password(self, old_password, new_password):
+        """Xác thực mật khẩu cũ và yêu cầu SQL Server đổi sang mật khẩu mới."""
+
+        if not self.username:
+            raise Exception("Chưa xác định tài khoản đăng nhập!")
+
+        temp_conn = None
+
+        try:
+            # Tạo kết nối tạm thời bằng mật khẩu hiện tại
+            temp_conn = pyodbc.connect(
+                self._connection_string(
+                    self.username,
+                    old_password
+                ),
+                timeout=5,
+                autocommit=True
+            )
+
+            cursor = temp_conn.cursor()
+
+            # Bảo vệ tên Login và các giá trị mật khẩu
+            login = "[" + self.username.replace("]", "]]") + "]"
+            old_pwd = "N'" + old_password.replace("'", "''") + "'"
+            new_pwd = "N'" + new_password.replace("'", "''") + "'"
+
+            # Đổi mật khẩu SQL Server
+            sql = f"""
+                ALTER LOGIN {login}
+                WITH PASSWORD = {new_pwd}
+                OLD_PASSWORD = {old_pwd};
+            """
+
+            cursor.execute(sql)
+            cursor.close()
+
+        finally:
+            if temp_conn is not None:
+                temp_conn.close()
+
     def close(self):
         """Đóng kết nối SQL Server hiện tại và xóa trạng thái tài khoản khỏi đối tượng."""
 

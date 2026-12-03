@@ -21,6 +21,7 @@ from ui.table_sort import (
     populate_table_in_batches,
 )
 
+from .bieu_mau import ProductFormDialog
 from ui.formatters import format_product_number
 from core.san_pham.repository import SanPhamRepository, ProductHasStockError
 from core.san_pham.service import SanPhamService
@@ -62,6 +63,11 @@ class ProductWindow(QWidget):
         top.addWidget(title)
         top.addStretch()
 
+        self.add_button = QPushButton("+ Thêm sản phẩm")
+        self.add_button.setProperty("buttonRole", "primary")
+        self.add_button.setObjectName("primaryButton")
+        self.add_button.clicked.connect(self.open_add_dialog)
+        top.addWidget(self.add_button)
 
         refresh_button = QPushButton("Làm mới")
         refresh_button.clicked.connect(self.load_products)
@@ -139,3 +145,18 @@ class ProductWindow(QWidget):
         self.search_input.clear()
         self.load_products()
 
+    def get_selected_product(self):
+        """Lấy mã và dữ liệu sản phẩm đang được chọn trong bảng."""
+        row = self.table.currentRow()
+        if row < 0:
+            QMessageBox.information(self, "Thông báo", "Vui lòng chọn một sản phẩm!")
+            return None
+        item = self.table.item(row, 0)
+        return item.text() if item else None
+
+
+    def open_add_dialog(self):
+        """Mở biểu mẫu thêm sản phẩm mới."""
+        dialog = ProductFormDialog(self.db, self)
+        if dialog.exec():
+            self.load_products()
