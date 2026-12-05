@@ -78,3 +78,16 @@ def can_view_page(db, page_key):
     username = str(getattr(db, "username", "") or "").strip()
     role = current_employee_role(db)
     return can_access_page(username, role, page_key)
+
+
+
+def can_view_reference(db, page_key, record_id=None):
+    """Quyền xem đích tham chiếu; mã ca còn phải thỏa phạm vi bản ghi."""
+    if not can_view_page(db, page_key):
+        return False
+    if page_key == "shifts":
+        return (
+            record_id is not None
+            and can_view_shift_record(db, record_id)
+        )
+    return True
