@@ -13,6 +13,7 @@ from core.nhan_vien.service import NhanVienService
 from ui.san_pham import ProductWindow
 from ui.doi_mat_khau import ChangePasswordDialog
 from ui.nhan_vien import EmployeeWindow
+from ui.danh_muc import CatalogPage
 from ui.permissions import allowed_pages_for_user
 
 class MainWindow(SidebarNavigationMixin, QMainWindow):
@@ -69,11 +70,17 @@ class MainWindow(SidebarNavigationMixin, QMainWindow):
                 "expanded": True,
             },
             {
+                "key": "catalogs",
+                "title": "QUẢN LÝ DANH MỤC",
+                "pages": ["authors", "genres", "publishers", "brands"],
+                "expanded": False,
+            },
+            {
                 "key": "people",
                 "title": "QUẢN LÝ NHÂN SỰ",
                 "pages": ["employees"],
                 "expanded": True,
-            }
+            },
         ]
 
         self.nav_group_widgets = {}
@@ -228,6 +235,20 @@ class MainWindow(SidebarNavigationMixin, QMainWindow):
             add_allowed_page(
                 "employees", "Nhân viên", lambda: EmployeeWindow(self.db)
             )
+
+        add_allowed_page(
+            "authors", "Tác giả", lambda: CatalogPage(self.db, "authors")
+        )
+        add_allowed_page(
+            "genres", "Thể loại", lambda: CatalogPage(self.db, "genres")
+        )
+        add_allowed_page(
+            "publishers", "Nhà xuất bản",
+            lambda: CatalogPage(self.db, "publishers")
+        )
+        add_allowed_page(
+            "brands", "Thương hiệu", lambda: CatalogPage(self.db, "brands")
+        )
 
         # Ghép giao diện
         main_layout.addWidget(sidebar)

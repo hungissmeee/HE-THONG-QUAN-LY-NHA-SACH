@@ -236,6 +236,15 @@ class SidebarNavigationMixin:
                 self.nav_group_widgets[group_key]["header"].setChecked(True)
                 self.toggle_nav_group(group_key, True)
 
+        if (
+            not first_load
+            or getattr(self.danh_sachs[key], "loaded", None) is False
+        ):
+            self._refresh_page_data(self.danh_sachs[key])
+
+        for page_key, button in self.nav_buttons.items():
+            button.setChecked(page_key == key)
+
     def apply_role_navigation(self):
         """Áp dụng danh sách trang được phép dựa trên vai trò nhân viên hiện tại."""
         allowed = allowed_pages_for_user(
