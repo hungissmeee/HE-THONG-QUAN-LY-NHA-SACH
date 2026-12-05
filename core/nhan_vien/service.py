@@ -61,3 +61,26 @@ class NhanVienService:
             "phone": phone,
             "password": password,
         })
+
+    def update_employee_role(self, employee_code, role):
+        code = str(employee_code or "").strip()
+        role = str(role or "").strip()
+        if not code:
+            raise ValueError("Mã nhân viên không hợp lệ.")
+        if role not in ROLE_MAP:
+            raise ValueError("Vai trò không hợp lệ.")
+        return self.repository.update_employee_role(code, role)
+
+    def set_account_enabled(self, employee_code, enabled):
+        code = str(employee_code or "").strip()
+        if not code:
+            raise ValueError("Mã nhân viên không hợp lệ.")
+        if not isinstance(enabled, bool):
+            raise ValueError("Trạng thái tài khoản không hợp lệ.")
+        return self.repository.set_account_enabled(code, enabled)
+
+    def delete_account(self, employee_code):
+        code = str(employee_code or "").strip()
+        if not code:
+            raise ValueError("Mã nhân viên không hợp lệ.")
+        return self.repository.delete_account(code)

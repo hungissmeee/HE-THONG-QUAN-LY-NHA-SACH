@@ -148,7 +148,7 @@ class NhanVienRepository:
             }
         finally:
             cursor.close()
-            
+
     def create_employee(self, data):
         """Sinh mã, tạo Login/User/role và lưu hồ sơ trong một transaction."""
         conn = self._require_admin()
@@ -242,3 +242,119 @@ class NhanVienRepository:
                 INSERT INTO dbo.NHAN_VIEN (MANV, TENNV, VAITRO, SDT)
                 VALUES (?, ?, ?, ?)
             """, code, name, role, phone)
+
+    def update_employee_role(self, employee_code, role):
+        conn = self._require_admin()
+        code = str(employee_code or "").strip()
+        if not code or code.casefold() == "admin":
+            raise PermissionError("Không được thay đổi vai trò tài khoản admin!")
+        if role not in ROLE_MAP:
+            raise ValueError("Vai trò không hợp lệ!")
+
+        cursor = conn.cursor()
+        member = self.quote_identifier(code)
+        target_role = self.quote_identifier(ROLE_MAP[role])
+        try:
+            cursor.execute("""
+                SELECT 1 FROM sys.database_principals WHERE name = ?
+            """, code)
+            if not cursor.fetchone():
+                raise LookupError("Nhân viên chưa có tài khoản SQL Server!")
+
+            cursor.execute("""
+                SELECT R.name
+                FROM sys.database_role_members DRM
+                INNER JOIN sys.database_principals R
+                    ON R.principal_id = DRM.role_principal_id
+                INNER JOIN sys.database_principals U
+                    ON U.principal_id = DRM.member_principal_id
+                WHERE U.name = ? AND R.name <> N'public'
+            """, code)
+            for row in cursor.fetchall():
+                old_role = self.quote_identifier(row[0])
+                cursor.execute(
+                    f"ALTER ROLE {old_role} DROP MEMBER {member}"
+                )
+
+            cursor.execute(
+                f"ALTER ROLE {target_role} ADD MEMBER {member}"
+            )
+            cursor.execute("""
+                UPDATE dbo.NHAN_VIEN SET VAITRO = ? WHERE MANV = ?
+            """, role, code)
+            if cursor.rowcount != 1:
+                raise LookupError("Không tìm thấy hồ sơ nhân viên để cập nhật vai trò.")
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            cursor.close()
+
+    def set_account_enabled(self, employee_code, enabled):
+        conn = self._require_admin()
+        code = str(employee_code or "").strip()
+        if not code or code.casefold() == "admin":
+            raise PermissionError(
+                "Không thể ngưng hoạt động hoặc thay đổi tài khoản admin!"
+            )
+        if not isinstance(enabled, bool):
+            raise ValueError("Trạng thái tài khoản phải là True hoặc False!")
+
+        cursor = conn.cursor()
+        login = self.quote_identifier(code)
+        try:
+            cursor.execute("""
+                SELECT is_disabled
+                FROM sys.server_principals
+                WHERE name = ? AND type = 'S'
+            """, code)
+            account = cursor.fetchone()
+            if account is None:
+                raise LookupError("Tài khoản SQL Server không tồn tại!")
+
+            currently_enabled = not bool(account[0])
+            if currently_enabled == enabled:
+                return False
+
+            action = "ENABLE" if enabled else "DISABLE"
+            cursor.execute(f"ALTER LOGIN {login} {action}")
+            conn.commit()
+            return True
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            cursor.close()
+
+    def delete_account(self, employee_code):
+        """Xóa SQL User/Login nhưng giữ lại hồ sơ và lịch sử nhân viên."""
+        conn = self._require_admin()
+        code = str(employee_code or "").strip()
+        if not code or code.casefold() == "admin":
+            raise PermissionError("Không thể xóa tài khoản admin!")
+
+        cursor = conn.cursor()
+        login = self.quote_identifier(code)
+        try:
+            cursor.execute("""
+                SELECT 1 FROM sys.server_principals
+                WHERE name = ? AND type = 'S'
+            """, code)
+            if not cursor.fetchone():
+                raise LookupError("Tài khoản SQL không tồn tại!")
+
+            cursor.execute("""
+                SELECT 1 FROM sys.database_principals WHERE name = ?
+            """, code)
+            if cursor.fetchone():
+                cursor.execute(f"DROP USER {login}")
+
+            cursor.execute(f"DROP LOGIN {login}")
+            conn.commit()
+            return True
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            cursor.close()

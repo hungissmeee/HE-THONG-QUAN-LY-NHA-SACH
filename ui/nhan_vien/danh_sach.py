@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 from PySide6.QtCore import Qt
+from ui.tai_khoan import EmployeePermissionDialog
 from core.nhan_vien.repository import NhanVienRepository
 from core.nhan_vien.service import NhanVienService
 from ui.table_sort import (
@@ -20,6 +21,8 @@ from ui.table_sort import (
     resume_table_sorting,
     populate_table_in_batches,
 )
+
+from .chi_tiet import EmployeeDetailDialog
 
 class EmployeeWindow(QWidget):
 
@@ -137,6 +140,8 @@ class EmployeeWindow(QWidget):
             QAbstractItemView.SelectionMode.SingleSelection
         )
 
+        # Double-click mở popup thông tin nhân viên; mã trên danh sách là văn bản thường.
+        self.table.cellDoubleClicked.connect(self.open_employee_detail)
 
         self.table.setAlternatingRowColors(True)
 
@@ -355,3 +360,119 @@ class EmployeeWindow(QWidget):
         self.password.clear()
         self.confirm_password.clear()
         self.refresh_employee_code()
+
+    def open_employee_detail(self, row, column):
+        """Mở popup xem thông tin nhân viên; quyền quản trị nằm trong popup này."""
+        values = []
+        for index in range(self.table.columnCount()):
+            item = self.table.item(row, index)
+            values.append(item.text() if item else "")
+
+        if not values or not values[0]:
+            return
+
+        account_info = {}
+        if self.is_admin:
+            try:
+                account_info = self.service.get_employee_permissions(values[0])
+            except Exception as e:
+                QMessageBox.critical(
+                    self,
+                    "Lỗi tải trạng thái tài khoản",
+                    str(e)
+                )
+                return
+
+        dialog = EmployeeDetailDialog(
+            values,
+            can_manage=self.is_admin,
+            on_manage=lambda: self.open_employee_permissions(row),
+            account_exists=account_info.get("account_exists", False),
+            account_enabled=account_info.get("account_enabled", False),
+            on_toggle_account=lambda enabled: self.toggle_employee_account(
+                values[0], enabled
+            ),
+            parent=self,
+        )
+        dialog.exec()
+
+    def toggle_employee_account(self, manv, enabled):
+        """Xác nhận và đổi trạng thái SQL Login; chỉ admin được thực hiện."""
+        if not self.is_admin:
+            QMessageBox.warning(
+                self,
+                "Từ chối",
+                "Chỉ Admin mới được thay đổi trạng thái tài khoản!"
+            )
+            return False
+
+        action = "kích hoạt lại" if enabled else "ngưng hoạt động"
+        confirm = QMessageBox.question(
+            self,
+            "Xác nhận",
+            f"Bạn có chắc muốn {action} tài khoản {manv}?"
+        )
+        if confirm != QMessageBox.StandardButton.Yes:
+            return False
+
+        try:
+            self.service.set_account_enabled(manv, enabled)
+            message = (
+                "Đã kích hoạt lại tài khoản."
+                if enabled
+                else "Đã ngưng hoạt động tài khoản."
+            )
+            QMessageBox.information(self, "Thành công", message)
+            return True
+        except Exception as e:
+            QMessageBox.critical(
+                self,
+                "Không thể cập nhật tài khoản",
+                str(e)
+            )
+            return False
+
+    def open_employee_permissions(self, row=None, column=None):
+        """Mở hộp thoại quản lý quyền của nhân viên đang chọn; chỉ admin được phép."""
+
+        if row is None:
+            row = self.table.currentRow()
+        if row < 0:
+            return
+
+        if not self.is_admin:
+            QMessageBox.warning(
+                self,
+                "Thông báo",
+                "Chỉ Admin mới được quản lý tài khoản!"
+            )
+            return
+
+        item = self.table.item(row, 0)
+
+        if item is None:
+            return
+
+        manv = item.text().strip()
+
+        try:
+            print("Đang mở popup:", manv)
+
+            dialog = EmployeePermissionDialog(
+                self.db,
+                manv,
+                self
+            )
+
+            dialog.exec()
+
+            self.load_employees()
+
+        except Exception as e:
+
+            QMessageBox.critical(
+                self,
+                "Lỗi mở quản lý tài khoản",
+                str(e)
+            )
+
