@@ -20,7 +20,7 @@ from ui.table_sort import (
     resume_table_sorting,
     populate_table_in_batches,
 )
-
+from .chi_tiet import ProductDetailDialog
 from .bieu_mau import ProductFormDialog
 from ui.formatters import format_product_number
 from core.san_pham.repository import SanPhamRepository, ProductHasStockError
@@ -46,6 +46,7 @@ class ProductWindow(QWidget):
         self.setObjectName("productPage")
         self.setup_ui()
         # Xác định quyền thao tác trước khi tải dữ liệu trang.
+        self.update_permissions()
         self.load_products()
 
     @staticmethod
@@ -104,11 +105,23 @@ class ProductWindow(QWidget):
         self.table.setAlternatingRowColors(True)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.table.cellDoubleClicked.connect(self.open_product_detail)
         root.addWidget(self.table)
 
         self.total_label = QLabel("Tổng số sản phẩm: 0")
         root.addWidget(self.total_label)
 
+    def update_permissions(self):
+        try:
+            permissions = self.service.get_permissions()
+            self.add_button.setVisible(permissions['can_add'])
+            self.can_edit_products = permissions['can_edit']
+            self.can_delete_products = permissions['can_delete']
+        except Exception:
+            is_admin = (self.db.username or '').lower() == 'admin'
+            self.add_button.setVisible(is_admin)
+            self.can_edit_products = is_admin
+            self.can_delete_products = is_admin
 
     def load_products(self):
         try:
@@ -154,9 +167,83 @@ class ProductWindow(QWidget):
         item = self.table.item(row, 0)
         return item.text() if item else None
 
+    def open_selected_product_detail(self):
+        """Mở chi tiết sản phẩm đang được chọn."""
+        masp = self.get_selected_product()
+        if masp:
+            self.open_product_detail_by_code(masp)
+
+    def open_product_detail(self, row, column):
+        """Hiển thị thông tin chi tiết sản phẩm và các thao tác được phép."""
+        item = self.table.item(row, 0)
+        if item:
+            self.open_product_detail_by_code(item.text())
+
+    def open_product_detail_by_code(self, masp):
+        try:
+            product = self.service.get_product_detail(masp)
+            if product is None:
+                QMessageBox.warning(self, 'Thông báo', 'Không tìm thấy sản phẩm!')
+                return
+        except Exception as error:
+            QMessageBox.critical(self, 'Lỗi', f'Không thể lấy chi tiết sản phẩm!\n{error}')
+            return
+        dialog = ProductDetailDialog(
+            self.db, product, self,
+            can_edit=self.can_edit_products,
+            can_delete=self.can_delete_products
+        )
+        if dialog.exec():
+            self.load_products()
+
+    def delete_product_by_code(self, masp, product_name=None):
+        if not self.can_delete_products:
+            QMessageBox.warning(self, 'Không có quyền', 'Tài khoản của bạn không có quyền xóa sản phẩm.')
+            return False
+        display_name = product_name or masp
+        answer = QMessageBox.warning(
+            self, 'Xác nhận xóa sản phẩm',
+            f'Bạn có chắc muốn xóa sản phẩm {masp} - {display_name}?\n\nSản phẩm sẽ được đánh dấu xóa mềm.',
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return False
+        try:
+            self.service.soft_delete_product(masp)
+            QMessageBox.information(self, 'Thành công', f'Đã xóa sản phẩm {masp}.')
+            self.load_products()
+            return True
+        except ProductHasStockError as error:
+            QMessageBox.warning(self, 'Không thể xóa sản phẩm', str(error))
+            return False
+        except Exception as error:
+            QMessageBox.critical(self, 'Lỗi xóa sản phẩm', str(error))
+            return False
+
 
     def open_add_dialog(self):
         """Mở biểu mẫu thêm sản phẩm mới."""
         dialog = ProductFormDialog(self.db, self)
         if dialog.exec():
             self.load_products()
+
+    def open_edit_selected_product(self):
+        """Mở biểu mẫu chỉnh sửa sản phẩm đang được chọn."""
+        masp = self.get_selected_product()
+        if not masp:
+            return
+
+        try:
+            dialog = ProductFormDialog(
+                self.db, self, product_code=masp
+            )
+            if dialog.exec():
+                self.load_products()
+        except Exception as e:
+            QMessageBox.critical(
+                self, "Lỗi mở chỉnh sửa sản phẩm", str(e)
+            )
+
+
+
