@@ -102,6 +102,76 @@ class SanPhamRepository:
         finally:
             cursor.close()
 
+    def get_product(self, product_code):
+        """Lấy thông tin chung sản phẩm đang hoạt động theo mã."""
+        conn = self._connection()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                SELECT
+                    SP.MASP, SP.TENSP,
+                    CASE
+                        WHEN S.MASP IS NOT NULL THEN N'Sách'
+                        WHEN SPK.MASP IS NOT NULL THEN N'Sản phẩm khác'
+                        ELSE N'Chưa phân loại'
+                    END AS LOAI,
+                    SP.DVT, SP.GIANHAP, SP.GIABAN, SP.SLTON, SP.VAT, SP.BARCODE
+                FROM dbo.SAN_PHAM SP
+                LEFT JOIN dbo.SACH S ON S.MASP = SP.MASP
+                LEFT JOIN dbo.SAN_PHAM_KHAC SPK ON SPK.MASP = SP.MASP
+                WHERE SP.MASP = ?
+                  AND ISNULL(SP.IS_DELETED, 0) = 0
+            """, product_code)
+            row = cursor.fetchone()
+            return self._product_dict(row) if row else None
+        finally:
+            cursor.close()
+
+    def get_product_for_edit(self, product_code):
+        """Lấy dữ liệu form cùng các mã tác giả/thể loại đã liên kết."""
+        conn = self._connection()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                SELECT
+                    SP.MASP, SP.TENSP, SP.DVT, SP.GIANHAP,
+                    SP.GIABAN, SP.SLTON, SP.VAT,
+                    CASE
+                        WHEN S.MASP IS NOT NULL THEN N'Sách'
+                        WHEN SPK.MASP IS NOT NULL THEN N'Sản phẩm khác'
+                        ELSE N'Chưa phân loại'
+                    END AS LOAI,
+                    S.ISBN, S.NAMXB, S.MANXB,
+                    SPK.NGAYSX, SPK.MATH, SP.BARCODE
+                FROM dbo.SAN_PHAM SP
+                LEFT JOIN dbo.SACH S ON S.MASP = SP.MASP
+                LEFT JOIN dbo.SAN_PHAM_KHAC SPK ON SPK.MASP = SP.MASP
+                WHERE SP.MASP = ?
+                  AND ISNULL(SP.IS_DELETED, 0) = 0
+            """, product_code)
+            row = cursor.fetchone()
+            if row is None:
+                raise LookupError("Không tìm thấy sản phẩm cần chỉnh sửa!")
+            if row[7] == "Chưa phân loại":
+                raise ValueError(
+                    "Sản phẩm chưa được phân loại thành sách hoặc sản phẩm khác, "
+                    "không thể chỉnh sửa bằng form này."
+                )
+            product = {
+                "masp": row[0], "tensp": row[1], "dvt": row[2],
+                "gianhap": row[3], "giaban": row[4], "slton": row[5],
+                "vat": row[6], "loai": row[7], "isbn": row[8],
+                "namxb": row[9], "manxb": row[10], "ngaysx": row[11],
+                "math": row[12], "barcode": row[13],
+            }
+            cursor.execute("SELECT MATG FROM dbo.THUOC_TG WHERE MASP = ?", product_code)
+            product["selected_author_codes"] = {item[0] for item in cursor.fetchall()}
+            cursor.execute("SELECT MATL FROM dbo.THUOC_TL WHERE MASP = ?", product_code)
+            product["selected_genre_codes"] = {item[0] for item in cursor.fetchall()}
+            return product
+        finally:
+            cursor.close()
+
     def get_lookup_data(self, selected_publisher=None, selected_brand=None,
                         selected_authors=None, selected_genres=None):
         """Lấy danh mục hoạt động và giữ các liên kết đã xóa mềm của sản phẩm cũ."""
@@ -176,6 +246,54 @@ class SanPhamRepository:
                 "publishers": publishers, "authors": authors,
                 "genres": genres, "brands": brands,
             }
+        finally:
+            cursor.close()
+
+    def get_product_detail(self, product_code):
+        """Lấy thông tin chung và phần chi tiết sách hoặc sản phẩm khác."""
+        product = self.get_product(product_code)
+        if product is None:
+            return None
+        conn = self._connection()
+        cursor = conn.cursor()
+        try:
+            if product["loai"] == "Sách":
+                cursor.execute("""
+                    SELECT S.ISBN, S.NAMXB, NXB.TENNXB
+                    FROM dbo.SACH S
+                    LEFT JOIN dbo.NHA_XUAT_BAN NXB ON NXB.MANXB = S.MANXB
+                    WHERE S.MASP = ?
+                """, product_code)
+                book = cursor.fetchone()
+                product["isbn"] = book[0] if book else None
+                product["namxb"] = book[1] if book else None
+                product["ten_nxb"] = book[2] if book else None
+                cursor.execute("""
+                    SELECT TG.TENTG
+                    FROM dbo.THUOC_TG TTG
+                    JOIN dbo.TAC_GIA TG ON TG.MATG = TTG.MATG
+                    WHERE TTG.MASP = ? ORDER BY TG.TENTG
+                """, product_code)
+                product["authors"] = [row[0] for row in cursor.fetchall()]
+                cursor.execute("""
+                    SELECT TL.TENTL
+                    FROM dbo.THUOC_TL TTL
+                    JOIN dbo.THE_LOAI TL ON TL.MATL = TTL.MATL
+                    WHERE TTL.MASP = ? ORDER BY TL.TENTL
+                """, product_code)
+                product["genres"] = [row[0] for row in cursor.fetchall()]
+            else:
+                cursor.execute("""
+                    SELECT SPK.NGAYSX, TH.TENTH, TH.XUATXU
+                    FROM dbo.SAN_PHAM_KHAC SPK
+                    LEFT JOIN dbo.THUONG_HIEU TH ON TH.MATH = SPK.MATH
+                    WHERE SPK.MASP = ?
+                """, product_code)
+                other = cursor.fetchone()
+                product["ngaysx"] = other[0] if other else None
+                product["brand_name"] = other[1] if other else None
+                product["brand_origin"] = other[2] if other else None
+            return product
         finally:
             cursor.close()
 
@@ -376,6 +494,45 @@ class SanPhamRepository:
 
             conn.commit()
             return code
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            cursor.close()
+
+    def soft_delete_product(self, product_code):
+        """Xóa mềm sản phẩm nếu tồn kho bằng 0, khóa dòng trong lúc kiểm tra/cập nhật."""
+        conn = self._connection()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                SELECT TENSP, ISNULL(SLTON, 0)
+                FROM dbo.SAN_PHAM WITH (UPDLOCK, HOLDLOCK)
+                WHERE MASP = ? AND ISNULL(IS_DELETED, 0) = 0
+            """, product_code)
+            product = cursor.fetchone()
+            if product is None:
+                raise LookupError(
+                    "Sản phẩm không tồn tại hoặc đã được xóa trước đó!"
+                )
+            stock = int(product[1] or 0)
+            if stock > 0:
+                raise ProductHasStockError(product_code, stock)
+
+            cursor.execute("""
+                UPDATE dbo.SAN_PHAM
+                SET IS_DELETED = 1
+                OUTPUT inserted.MASP
+                WHERE MASP = ?
+                  AND ISNULL(IS_DELETED, 0) = 0
+                  AND ISNULL(SLTON, 0) = 0
+            """, product_code)
+            if cursor.fetchone() is None:
+                raise RuntimeError(
+                    "Không thể xóa sản phẩm. Vui lòng tải lại dữ liệu và thử lại."
+                )
+            conn.commit()
+            return product[0]
         except Exception:
             conn.rollback()
             raise

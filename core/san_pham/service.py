@@ -16,8 +16,14 @@ class SanPhamService:
     def list_products(self, keyword=""):
         return self.repository.list_products(keyword)
 
-    def get_permissions(self):
-        return self.repository.get_permissions()
+    def get_product(self, product_code):
+        return self.repository.get_product(product_code)
+
+    def get_product_for_edit(self, product_code):
+        return self.repository.get_product_for_edit(product_code)
+
+    def get_product_detail(self, product_code):
+        return self.repository.get_product_detail(product_code)
 
     def get_lookup_data(self, **selected):
         return self.repository.get_lookup_data(**selected)
@@ -95,3 +101,9 @@ class SanPhamService:
             payload["ngaysx"] = payload.get("ngaysx")
 
         return self.repository.save_product(payload, product_code=product_code)
+
+    def soft_delete_product(self, product_code):
+        code = str(product_code or "").strip()
+        if not code:
+            raise ValueError("Mã sản phẩm không hợp lệ.")
+        return self.repository.soft_delete_product(code)
