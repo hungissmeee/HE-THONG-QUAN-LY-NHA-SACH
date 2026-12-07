@@ -188,3 +188,11 @@ class SupplierWindow(QWidget):
     def _get_supplier(self, code):
         return self.service.get_supplier(code)
 
+    def add_supplier(self):
+        """Mở biểu mẫu tạo nhà cung cấp mới và làm mới danh sách sau khi lưu."""
+        if not self.can_manage:
+            QMessageBox.warning(self, "Không có quyền", "Chỉ Quản lý/Admin được thêm nhà cung cấp.")
+            return
+        dialog = SupplierFormDialog(self.db, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.load_data()

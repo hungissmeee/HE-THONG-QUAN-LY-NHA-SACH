@@ -72,3 +72,65 @@ class NhaCungCapRepository:
             return tuple(row) if row else None
         finally:
             cursor.close()
+
+
+    @staticmethod
+    def _next_code(cursor, lock_table=False):
+        """Sinh mã NCC tăng dần, kể cả bản ghi đã ngừng hoạt động."""
+        hint = " WITH (TABLOCKX, HOLDLOCK)" if lock_table else ""
+        cursor.execute(f"""
+            SELECT COALESCE(
+                MAX(TRY_CONVERT(BIGINT, SUBSTRING(MANCC, 4, 17))), 0
+            )
+            FROM dbo.NHA_CUNG_CAP{hint}
+            WHERE UPPER(LEFT(MANCC, 3)) = 'NCC'
+              AND TRY_CONVERT(BIGINT, SUBSTRING(MANCC, 4, 17)) IS NOT NULL
+        """)
+        code = f"NCC{int(cursor.fetchone()[0] or 0) + 1:03d}"
+        if len(code) > 20:
+            raise ValueError("Mã nhà cung cấp đã vượt quá 20 ký tự.")
+        return code
+
+    def preview_next_code(self):
+        conn = resolve_connection(self.connection_source)
+        cursor = conn.cursor()
+        try:
+            code = self._next_code(cursor)
+            conn.commit()
+            return code
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            cursor.close()
+
+    def save_supplier(self, data, supplier_code=None):
+        """Thêm/cập nhật nhà cung cấp trong transaction."""
+        conn = resolve_connection(self.connection_source)
+        cursor = conn.cursor()
+        try:
+            if supplier_code:
+                code = str(supplier_code).strip()
+                cursor.execute("""
+                    UPDATE dbo.NHA_CUNG_CAP
+                    SET TENNCC = ?, SDT = ?, DIACHI = ?, MST = ?
+                    WHERE MANCC = ? AND ISNULL(IS_DELETED, 0) = 0
+                """, data["name"], data["phone"], data["address"], data["tax"], code)
+                if cursor.rowcount != 1:
+                    raise LookupError(
+                        "Nhà cung cấp không tồn tại hoặc đã ngừng hoạt động."
+                    )
+            else:
+                code = self._next_code(cursor, lock_table=True)
+                cursor.execute("""
+                    INSERT INTO dbo.NHA_CUNG_CAP
+                        (MANCC, TENNCC, SDT, DIACHI, MST, IS_DELETED)
+                    VALUES (?, ?, ?, ?, ?, 0)
+                """, code, data["name"], data["phone"], data["address"], data["tax"])
+            conn.commit()
+            return code
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            cursor.close()
