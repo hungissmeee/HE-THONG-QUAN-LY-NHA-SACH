@@ -13,7 +13,7 @@ from core.nhan_vien.service import NhanVienService
 from ui.san_pham import ProductWindow
 from ui.doi_mat_khau import ChangePasswordDialog
 from ui.nhan_vien import EmployeeWindow
-from ui.phieu_nhap import ImportWindow
+from ui.nha_cung_cap import SupplierWindow
 from ui.danh_muc import CatalogPage
 from ui.permissions import allowed_pages_for_user
 
@@ -233,7 +233,7 @@ class MainWindow(SidebarNavigationMixin, QMainWindow):
         add_allowed_page("products", "Sản phẩm", lambda: ProductWindow(self.db))
 
         add_allowed_page(
-            "imports", "Phiếu nhập", lambda: ImportWindow(self.db)
+            "suppliers", "Nhà cung cấp", lambda: SupplierWindow(self.db)
         )
 
         # Trang nhân viên và quản lý tài khoản chỉ dành cho Admin.
