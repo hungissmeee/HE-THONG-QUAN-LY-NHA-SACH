@@ -14,6 +14,8 @@ from PySide6.QtTest import QTest
 from ui.login import LoginWindow
 from core.nhan_vien import NhanVienRepository
 from core.nhan_vien import NhanVienService
+from core.nha_cung_cap.repository import NhaCungCapRepository
+from core.nha_cung_cap.service import NhaCungCapService
 
 from core.nhan_vien import NhanVienRepository
 from core.nhan_vien import NhanVienService

@@ -22,3 +22,29 @@ class NhaCungCapService:
         if not code:
             raise ValueError("Mã nhà cung cấp không hợp lệ.")
         return self.repository.get_supplier(code)
+    
+    def preview_next_code(self):
+        return self.repository.preview_next_code()
+
+    def save_supplier(self, data, supplier_code=None):
+        payload = dict(data or {})
+        name = str(payload.get("name") or "").strip()
+        if not name:
+            raise ValueError("Vui lòng nhập tên nhà cung cấp.")
+        if len(name) > 100:
+            raise ValueError("Tên nhà cung cấp không được vượt quá 100 ký tự.")
+
+        fields = {
+            "phone": ("Số điện thoại", 15),
+            "address": ("Địa chỉ", 255),
+            "tax": ("Mã số thuế", 20),
+        }
+        normalized = {"name": name}
+        for key, (label, max_length) in fields.items():
+            value = str(payload.get(key) or "").strip() or None
+            if value and len(value) > max_length:
+                raise ValueError(f"{label} không được vượt quá {max_length} ký tự.")
+            normalized[key] = value
+
+        code = str(supplier_code or "").strip() or None
+        return self.repository.save_supplier(normalized, supplier_code=code)
