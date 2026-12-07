@@ -13,6 +13,7 @@ from core.nhan_vien.service import NhanVienService
 from ui.san_pham import ProductWindow
 from ui.doi_mat_khau import ChangePasswordDialog
 from ui.nhan_vien import EmployeeWindow
+from ui.nha_cung_cap import SupplierWindow
 from ui.danh_muc import CatalogPage
 from ui.permissions import allowed_pages_for_user
 
@@ -66,7 +67,7 @@ class MainWindow(SidebarNavigationMixin, QMainWindow):
             {
                 "key": "inventory",
                 "title": "QUẢN LÝ KHO",
-                "pages": ["products"],
+                "pages": ["products", "suppliers"],
                 "expanded": True,
             },
             {
@@ -230,11 +231,17 @@ class MainWindow(SidebarNavigationMixin, QMainWindow):
 
         add_allowed_page("home", "Tổng quan", self.create_home_page, eager=True)
         add_allowed_page("products", "Sản phẩm", lambda: ProductWindow(self.db))
+
+        add_allowed_page(
+            "suppliers", "Nhà cung cấp", lambda: SupplierWindow(self.db)
+        )
+
         # Trang nhân viên và quản lý tài khoản chỉ dành cho Admin.
         if str(self.db.username or "").strip().casefold() == "admin":
             add_allowed_page(
                 "employees", "Nhân viên", lambda: EmployeeWindow(self.db)
             )
+
 
         add_allowed_page(
             "authors", "Tác giả", lambda: CatalogPage(self.db, "authors")
