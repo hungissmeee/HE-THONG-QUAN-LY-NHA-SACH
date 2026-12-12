@@ -73,7 +73,6 @@ class NhaCungCapRepository:
         finally:
             cursor.close()
 
-
     @staticmethod
     def _next_code(cursor, lock_table=False):
         """Sinh mã NCC tăng dần, kể cả bản ghi đã ngừng hoạt động."""
@@ -129,6 +128,28 @@ class NhaCungCapRepository:
                 """, code, data["name"], data["phone"], data["address"], data["tax"])
             conn.commit()
             return code
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            cursor.close()
+
+    def set_supplier_status(self, supplier_code, inactive):
+        """Bật/tắt trạng thái bằng cập nhật có điều kiện để tránh ghi đè trạng thái mới."""
+        conn = resolve_connection(self.connection_source)
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                UPDATE dbo.NHA_CUNG_CAP
+                SET IS_DELETED = ?
+                WHERE MANCC = ? AND ISNULL(IS_DELETED, 0) = ?
+            """, 1 if inactive else 0, supplier_code, 0 if inactive else 1)
+            changed = cursor.rowcount == 1
+            if not changed:
+                conn.rollback()
+                return False
+            conn.commit()
+            return True
         except Exception:
             conn.rollback()
             raise
