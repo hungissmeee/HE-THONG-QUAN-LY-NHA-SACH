@@ -22,7 +22,7 @@ class NhaCungCapService:
         if not code:
             raise ValueError("Mã nhà cung cấp không hợp lệ.")
         return self.repository.get_supplier(code)
-    
+
     def preview_next_code(self):
         return self.repository.preview_next_code()
 
@@ -48,3 +48,9 @@ class NhaCungCapService:
 
         code = str(supplier_code or "").strip() or None
         return self.repository.save_supplier(normalized, supplier_code=code)
+
+    def set_supplier_status(self, supplier_code, inactive):
+        code = str(supplier_code or "").strip()
+        if not code:
+            raise ValueError("Mã nhà cung cấp không hợp lệ.")
+        return self.repository.set_supplier_status(code, bool(inactive))

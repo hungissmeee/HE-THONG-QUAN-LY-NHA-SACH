@@ -22,6 +22,8 @@ from ui.table_sort import (
     resume_table_sorting,
     populate_table_in_batches,
 )
+from .bieu_mau import SupplierFormDialog
+from .chi_tiet import SupplierDetailDialog
 from core.nha_cung_cap.repository import NhaCungCapRepository
 from core.nha_cung_cap.service import NhaCungCapService
 
@@ -196,3 +198,78 @@ class SupplierWindow(QWidget):
         dialog = SupplierFormDialog(self.db, self)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self.load_data()
+
+    def edit_supplier(self):
+        """Mở biểu mẫu chỉnh sửa nhà cung cấp đang chọn."""
+        if not self.can_manage:
+            return
+        code = self._selected_supplier()
+        if not code:
+            QMessageBox.warning(self, "Chưa chọn nhà cung cấp", "Vui lòng chọn một nhà cung cấp.")
+            return
+        supplier = self._get_supplier(code)
+        if supplier is None or bool(supplier[5]):
+            QMessageBox.warning(self, "Không thể chỉnh sửa", "Nhà cung cấp không tồn tại hoặc đã ngừng hoạt động.")
+            self.load_data()
+            return
+        dialog = SupplierFormDialog(self.db, self, supplier=supplier)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.load_data()
+
+    def view_supplier(self):
+        """Mở cửa sổ xem chi tiết nhà cung cấp đang chọn."""
+        if not self.can_view:
+            return
+
+        code = self._selected_supplier()
+        if not code:
+            return
+        supplier = self._get_supplier(code)
+        if supplier is None:
+            QMessageBox.warning(self, "Không tìm thấy", "Nhà cung cấp không còn tồn tại.")
+            self.load_data()
+            return
+        dialog = SupplierDetailDialog(
+            supplier,
+            self,
+            can_manage=self.can_manage,
+            on_edit=self.edit_supplier,
+            on_deactivate=self.deactivate_supplier,
+            on_restore=self.restore_supplier,
+        )
+        dialog.exec()
+        self.load_data()
+
+    def _set_supplier_status(self, inactive):
+        if not self.can_manage:
+            QMessageBox.warning(self, "Không có quyền", "Chỉ Quản lý/Admin được thay đổi trạng thái nhà cung cấp.")
+            return
+        code = self._selected_supplier()
+        if not code:
+            return
+        action = "ngừng hoạt động" if inactive else "kích hoạt lại"
+        answer = QMessageBox.question(
+            self, "Xác nhận",
+            f"Bạn có chắc muốn {action} nhà cung cấp {code}?\n\nLịch sử phiếu nhập vẫn được giữ nguyên.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            if not self.service.set_supplier_status(code, inactive):
+                raise RuntimeError("Trạng thái nhà cung cấp đã thay đổi hoặc không tìm thấy dữ liệu.")
+            QMessageBox.information(self, "Thành công", f"Đã {action} nhà cung cấp {code}.")
+            self.load_data()
+        except Exception as error:
+            QMessageBox.critical(self, "Không thể cập nhật", str(error))
+
+    def deactivate_supplier(self):
+        """Chuyển nhà cung cấp sang trạng thái ngừng hoạt động sau khi xác nhận."""
+        self._set_supplier_status(True)
+
+    def restore_supplier(self):
+        """Khôi phục trạng thái hoạt động cho nhà cung cấp đã ngừng."""
+        self._set_supplier_status(False)
+
+
