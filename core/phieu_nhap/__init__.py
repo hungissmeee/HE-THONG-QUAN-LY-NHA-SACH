@@ -1,7 +1,5 @@
-"""Các màn hình tạo, xem và quản lý phiếu nhập."""
+"""Phieu Nhap feature module."""
+from .repository import PhieuNhapRepository
+from .service import PhieuNhapService
 
-from .danh_sach import ImportWindow
-
-__all__ = [
-    "ImportWindow",
-]
+__all__ = ["PhieuNhapRepository", "PhieuNhapService"]
