@@ -22,6 +22,8 @@ from core.nhan_vien import NhanVienRepository
 from core.nhan_vien import NhanVienService
 from core.san_pham.repository import SanPhamRepository
 from core.san_pham.service import SanPhamService
+from core.khuyen_mai.repository import KhuyenMaiRepository
+from core.khuyen_mai.service import KhuyenMaiService
 from ui.san_pham.bieu_mau import ProductFormDialog
 from ui.san_pham.tim_kiem import find_matching_product_codes
 

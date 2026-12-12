@@ -17,6 +17,7 @@ from ui.nha_cung_cap import SupplierWindow
 from ui.danh_muc import CatalogPage
 from ui.permissions import allowed_pages_for_user
 from ui.phieu_nhap import ImportWindow
+from ui.khuyen_mai import PromotionWindow
 
 class MainWindow(SidebarNavigationMixin, QMainWindow):
     """Cửa sổ chính quản lý điều hướng, nhóm menu và quyền hiển thị chức năng."""
@@ -63,6 +64,12 @@ class MainWindow(SidebarNavigationMixin, QMainWindow):
                 "key": "overview",
                 "title": "TỔNG QUAN",
                 "pages": ["home"],
+                "expanded": True,
+            },
+            {
+                "key": "sales",
+                "title": "BÁN HÀNG",
+                "pages": ["promotions"],
                 "expanded": True,
             },
             {
@@ -259,6 +266,9 @@ class MainWindow(SidebarNavigationMixin, QMainWindow):
         )
         add_allowed_page(
             "imports", "Phiếu nhập", lambda: ImportWindow(self.db)
+        )
+        add_allowed_page(
+            "promotions", "Khuyến mãi", lambda: PromotionWindow(self.db)
         )
         # Ghép giao diện
         main_layout.addWidget(sidebar)
