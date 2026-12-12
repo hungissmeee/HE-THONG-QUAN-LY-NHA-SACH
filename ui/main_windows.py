@@ -16,6 +16,7 @@ from ui.nhan_vien import EmployeeWindow
 from ui.nha_cung_cap import SupplierWindow
 from ui.danh_muc import CatalogPage
 from ui.permissions import allowed_pages_for_user
+from ui.phieu_nhap import ImportWindow
 
 class MainWindow(SidebarNavigationMixin, QMainWindow):
     """Cửa sổ chính quản lý điều hướng, nhóm menu và quyền hiển thị chức năng."""
@@ -67,7 +68,7 @@ class MainWindow(SidebarNavigationMixin, QMainWindow):
             {
                 "key": "inventory",
                 "title": "QUẢN LÝ KHO",
-                "pages": ["products", "suppliers"],
+                "pages": ["products", "suppliers", "imports"],
                 "expanded": True,
             },
             {
@@ -256,7 +257,9 @@ class MainWindow(SidebarNavigationMixin, QMainWindow):
         add_allowed_page(
             "brands", "Thương hiệu", lambda: CatalogPage(self.db, "brands")
         )
-
+        add_allowed_page(
+            "imports", "Phiếu nhập", lambda: ImportWindow(self.db)
+        )
         # Ghép giao diện
         main_layout.addWidget(sidebar)
         main_layout.addWidget(content)
