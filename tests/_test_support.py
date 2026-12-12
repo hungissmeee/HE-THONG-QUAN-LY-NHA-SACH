@@ -16,7 +16,8 @@ from core.nhan_vien import NhanVienRepository
 from core.nhan_vien import NhanVienService
 from core.nha_cung_cap.repository import NhaCungCapRepository
 from core.nha_cung_cap.service import NhaCungCapService
-
+from core.phieu_nhap.repository import PhieuNhapRepository
+from core.phieu_nhap.service import PhieuNhapService
 from core.nhan_vien import NhanVienRepository
 from core.nhan_vien import NhanVienService
 from core.san_pham.repository import SanPhamRepository
