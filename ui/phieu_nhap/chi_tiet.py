@@ -160,6 +160,15 @@ class ImportDetailDialog(QDialog):
 
         buttons = QHBoxLayout()
         buttons.addStretch()
+        if self.can_edit and self.header["status"] == 1:
+            self.edit_button = QPushButton("Chỉnh sửa")
+            self.edit_button.clicked.connect(self.edit_import)
+            buttons.addWidget(self.edit_button)
+        if self.on_cancel is not None and self.header["status"] == 1:
+            cancel_button = QPushButton("Hủy phiếu nhập")
+            cancel_button.setObjectName("dangerButton")
+            cancel_button.clicked.connect(self.cancel_import)
+            buttons.addWidget(cancel_button)
 
         print_button = QPushButton("In phiếu nhập")
         print_button.clicked.connect(self.print_import)
@@ -175,6 +184,49 @@ class ImportDetailDialog(QDialog):
         if item is not None:
             show_product_detail(self.db, item.text(), self)
 
+    def edit_import(self):
+        """Mở biểu mẫu chỉnh sửa riêng từ cửa sổ chi tiết phiếu nhập."""
+        if not self.can_edit or self.header["status"] != 1:
+            return
+        from .tao_bieu_mau import EditImportDialog
+
+        try:
+            # Đọc lại dữ liệu và lịch sử kho ngay trước khi mở biểu mẫu sửa.
+            import_data = self.service.get_import_detail(
+                self.import_code, self.username, self.is_admin
+            )
+            if int(import_data["header"].get("status") or 0) != 1:
+                QMessageBox.warning(
+                    self, "Không thể chỉnh sửa",
+                    "Phiếu nhập đã bị hủy nên không thể chỉnh sửa."
+                )
+                return
+            has_later = bool(
+                import_data["header"].get("has_later_stock_movement")
+            )
+            editor = EditImportDialog(
+                self.db,
+                import_data,
+                self,
+                allow_edit_details=not has_later,
+            )
+            editor.exec()
+            if getattr(editor, "saved_changes", False):
+                self.accept()
+        except (ValueError, LookupError, PermissionError) as error:
+            QMessageBox.warning(self, "Không thể chỉnh sửa phiếu nhập", str(error))
+        except Exception as error:
+            QMessageBox.critical(
+                self, "Lỗi chỉnh sửa phiếu nhập", str(error)
+            )
+
+    def cancel_import(self):
+        """Gọi quy trình hủy phiếu nhập có kiểm tra quyền và cập nhật tồn kho."""
+        if self.on_cancel is None:
+            return
+        callback = self.on_cancel
+        self.accept()
+        callback()
 
     def _build_print_html(self):
         h = self.header
