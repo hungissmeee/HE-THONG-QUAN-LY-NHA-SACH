@@ -20,6 +20,10 @@ from PySide6.QtWidgets import (
     QComboBox,
 )
 from ui.calendar_utils import configure_date_edit_calendar
+from ui.table_links import (
+    connect_detail_cell, connect_detail_cells, style_link_item,
+    open_supplier_detail, open_employee_detail,
+)
 from ui.table_sort import (
     SortableTableWidgetItem as QTableWidgetItem,
     prepare_sortable_table,
@@ -28,6 +32,8 @@ from ui.table_sort import (
     populate_table_in_batches,
 )
 from .dung_chung import money, date_text
+from .tao_bieu_mau import CreateImportDialog
+from .chi_tiet import ImportDetailDialog
 from core.phieu_nhap.repository import PhieuNhapRepository
 from core.phieu_nhap.service import PhieuNhapService
 
@@ -164,6 +170,8 @@ class ImportWindow(QWidget):
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        self.table.cellDoubleClicked.connect(self.open_import_detail)
+        self.table.itemSelectionChanged.connect(self.update_action_buttons)
         root.addWidget(self.table, 1)
 
         self.total_label = QLabel("Tổng số phiếu nhập: 0")
@@ -273,3 +281,91 @@ class ImportWindow(QWidget):
             return
         status = int(code_item.data(Qt.ItemDataRole.UserRole + 1) or 0)
         self._selected_can_cancel = status == 1
+
+    def cancel_selected_import(self):
+        if not self.can_cancel:
+            QMessageBox.warning(self, "Không có quyền", "Tài khoản của bạn không có quyền hủy phiếu nhập.")
+            return
+        row = self.table.currentRow()
+        if row < 0:
+            return
+        code_item = self.table.item(row, 0)
+        if code_item is None:
+            return
+        import_code = code_item.text().strip()
+        answer = QMessageBox.question(
+            self, "Xác nhận hủy phiếu nhập",
+            f"Bạn có chắc chắn muốn hủy phiếu nhập {import_code}?\n\n"
+            "Hệ thống sẽ trừ lại số lượng đã nhập khỏi tồn kho. "
+            "Phiếu vẫn được giữ lại trong lịch sử với trạng thái Đã hủy.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.service.cancel_import(
+                import_code, self.username, self.employee_role,
+                is_admin=self.is_admin,
+            )
+            QMessageBox.information(
+                self, "Đã hủy phiếu nhập",
+                f"Phiếu {import_code} đã được hủy và tồn kho đã được hoàn tác.",
+            )
+            self.load_imports()
+        except Exception as error:
+            QMessageBox.critical(
+                self, "Không thể hủy phiếu nhập",
+                f"{error}\n\nMọi thay đổi đã được hoàn tác.",
+            )
+            self.load_imports()
+
+    def open_selected_import(self):
+        """Mở phiếu nhập đang được chọn."""
+        if not self.can_view:
+            return
+
+        row = self.table.currentRow()
+        if row < 0:
+            QMessageBox.information(self, "Chưa chọn phiếu", "Vui lòng chọn phiếu nhập.")
+            return
+        item = self.table.item(row, 0)
+        if item:
+            self.open_import_detail(row, 0)
+
+    def open_import_detail(self, row, column):
+        """Hiển thị chi tiết phiếu nhập và nội dung in."""
+        if not self.can_view:
+            return
+
+        item = self.table.item(row, 0)
+        if item is None:
+            return
+        try:
+            self.update_action_buttons()
+            detail_data = self.service.get_import_detail(
+                item.text(), self.username, self.is_admin
+            )
+            has_later = bool(
+                detail_data["header"].get("has_later_stock_movement")
+            )
+            active_import = int(detail_data["header"].get("status") or 0) == 1
+            can_edit = active_import and (
+                self.is_admin or self.is_manager or self.is_warehouse
+            )
+            dialog = ImportDetailDialog(
+                self.db,
+                item.text(),
+                self,
+                on_cancel=(
+                    self.cancel_selected_import
+                    if self._selected_can_cancel and not has_later else None
+                ),
+                can_edit=can_edit,
+            )
+            dialog.exec()
+            self.load_imports()
+        except Exception as error:
+            QMessageBox.critical(self, "Lỗi xem phiếu nhập", str(error))
+
+
