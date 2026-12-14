@@ -96,6 +96,12 @@ class ImportWindow(QWidget):
         title.setStyleSheet("font-size: 20px; font-weight: bold;")
         top.addWidget(title)
         top.addStretch()
+        self.create_button = QPushButton("+ Lập phiếu nhập")
+        self.create_button.setProperty("buttonRole", "primary")
+        self.create_button.setObjectName("primaryButton")
+        self.create_button.setVisible(self.can_create)
+        self.create_button.clicked.connect(self.open_create_import)
+        top.addWidget(self.create_button)
         refresh_button = QPushButton("Làm mới")
         refresh_button.clicked.connect(self.load_imports)
         top.addWidget(refresh_button)
@@ -367,5 +373,30 @@ class ImportWindow(QWidget):
             self.load_imports()
         except Exception as error:
             QMessageBox.critical(self, "Lỗi xem phiếu nhập", str(error))
+
+    def open_create_import(self):
+        """Mở hộp thoại lập phiếu nhập mới."""
+        if not self.can_create:
+            QMessageBox.warning(self, "Không có quyền", "Tài khoản không có quyền lập phiếu nhập.")
+            return
+        try:
+            dialog = CreateImportDialog(self.db, self)
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                self.load_imports()
+                if dialog.saved_import_code:
+                    answer = QMessageBox.question(
+                        self, "In phiếu nhập",
+                        f"Đã tạo phiếu nhập {dialog.saved_import_code}. Bạn có muốn in ngay không?",
+                        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                        QMessageBox.StandardButton.Yes
+                    )
+                    if answer == QMessageBox.StandardButton.Yes:
+                        detail = ImportDetailDialog(
+                            self.db, dialog.saved_import_code, self
+                        )
+                        detail.print_import()
+        except Exception as error:
+            QMessageBox.critical(self, "Không thể lập phiếu nhập", str(error))
+
 
 

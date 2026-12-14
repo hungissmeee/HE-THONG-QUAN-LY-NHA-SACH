@@ -482,6 +482,91 @@ class PhieuNhapRepository:
         finally:
             cursor.close()
 
+    @staticmethod
+    def _next_import_code(cursor):
+        cursor.execute("""
+            SELECT COALESCE(MAX(TRY_CONVERT(BIGINT, SUBSTRING(MAPN, 3, 18))), 0)
+            FROM dbo.PHIEU_NHAP WITH (TABLOCKX, HOLDLOCK)
+            WHERE UPPER(LEFT(MAPN, 2)) = 'PN'
+              AND TRY_CONVERT(BIGINT, SUBSTRING(MAPN, 3, 18)) IS NOT NULL
+        """)
+        code = f"PN{int(cursor.fetchone()[0] or 0) + 1:06d}"
+        if len(code) > 20:
+            raise ValueError("Đã vượt giới hạn độ dài mã phiếu nhập.")
+        return code
+
+    def create_import(self, payload):
+        """Tạo phiếu, chi tiết, cập nhật tồn và giá nhập bình quân trong một transaction."""
+        conn = self._connection()
+        cursor = conn.cursor()
+        try:
+            employee_code = str(payload.get("employee_code") or "").strip() or None
+            assert_employee_identity(cursor, employee_code)
+
+            supplier_code = payload["supplier_code"]
+            supplier_invoice = payload.get("supplier_invoice")
+            if supplier_invoice:
+                cursor.execute("""
+                    SELECT 1 FROM dbo.PHIEU_NHAP WITH (UPDLOCK, HOLDLOCK)
+                    WHERE MANCC = ? AND SHDNCC = ? AND ISNULL(TRANGTHAI, 1) = 1
+                """, supplier_code, supplier_invoice)
+                if cursor.fetchone():
+                    raise ValueError(
+                        "Số hóa đơn nhà cung cấp này đã được ghi nhận cho nhà cung cấp đã chọn."
+                    )
+            import_code = self._next_import_code(cursor)
+
+            # Khóa nhà cung cấp và xác minh trạng thái ngay trong transaction.
+            # Nếu NCC bị ngừng sử dụng khi biểu mẫu còn mở, không được tạo phiếu.
+            cursor.execute("""
+                SELECT 1
+                FROM dbo.NHA_CUNG_CAP WITH (UPDLOCK, HOLDLOCK)
+                WHERE MANCC = ? AND ISNULL(IS_DELETED, 0) = 0
+            """, supplier_code)
+            if cursor.fetchone() is None:
+                raise LookupError("Nhà cung cấp không tồn tại hoặc đã ngừng sử dụng.")
+
+            cursor.execute("""
+                INSERT INTO dbo.PHIEU_NHAP
+                    (MAPN, NGAYNHAP, LOAIPHIEUNHAP, SHDNCC,
+                     TONGTRIGIA, MANV, MANCC, TRANGTHAI)
+                VALUES (?, SYSDATETIME(), ?, ?, ?, ?, ?, 1)
+            """, import_code, payload["import_type"], supplier_invoice,
+                 payload["total"], employee_code, supplier_code)
+
+            for item in payload["items"]:
+                code = item["product_code"]
+                quantity = item["quantity"]
+                price = item["price"]
+                cursor.execute("""
+                    UPDATE dbo.SAN_PHAM
+                    SET GIANHAP = CAST((
+                        CAST(ISNULL(SLTON, 0) AS DECIMAL(18, 2))
+                        * CAST(ISNULL(GIANHAP, 0) AS DECIMAL(18, 2))
+                        + CAST(? AS DECIMAL(18, 2)) * CAST(? AS DECIMAL(10, 0))
+                    ) / NULLIF(
+                        CAST(ISNULL(SLTON, 0) AS DECIMAL(18, 2))
+                        + CAST(? AS DECIMAL(18, 2)), 0
+                    ) AS DECIMAL(15, 2)),
+                    SLTON = ISNULL(SLTON, 0) + ?
+                    WHERE MASP = ? AND ISNULL(IS_DELETED, 0) = 0
+                """, price, quantity, quantity, quantity, code)
+                if cursor.rowcount != 1:
+                    raise LookupError(
+                        f"Không tìm thấy sản phẩm {code} hoặc sản phẩm đã ngừng sử dụng."
+                    )
+                cursor.execute("""
+                    INSERT INTO dbo.CHI_TIET_PHIEU_NHAP
+                        (MAPN, MASP, DONGIA, SOLUONG, VAT)
+                    VALUES (?, ?, ?, ?, ?)
+                """, import_code, code, price, quantity, item["vat"])
+            conn.commit()
+            return import_code
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            cursor.close()
 
     def cancel_import(self, import_code, username, role, is_admin=False):
         """Hủy phiếu và hoàn tác tồn kho/giá nhập trong cùng transaction."""
