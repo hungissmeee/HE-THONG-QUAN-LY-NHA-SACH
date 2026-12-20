@@ -14,6 +14,7 @@ from ui.san_pham import ProductWindow
 from ui.doi_mat_khau import ChangePasswordDialog
 from ui.nhan_vien import EmployeeWindow
 from ui.hoa_don import InvoiceWindow
+from ui.ca_lam_viec import ShiftWindow
 from ui.nha_cung_cap import SupplierWindow
 from ui.danh_muc import CatalogPage
 from ui.permissions import allowed_pages_for_user
@@ -88,7 +89,7 @@ class MainWindow(SidebarNavigationMixin, QMainWindow):
             {
                 "key": "people",
                 "title": "QUẢN LÝ NHÂN SỰ",
-                "pages": ["employees"],
+                "pages": ["employees", "shifts"],
                 "expanded": True,
             },
         ]
@@ -272,6 +273,9 @@ class MainWindow(SidebarNavigationMixin, QMainWindow):
         )
         add_allowed_page(
             "promotions", "Khuyến mãi", lambda: PromotionWindow(self.db)
+        )
+        add_allowed_page(
+            "shifts", "Ca làm việc", lambda: ShiftWindow(self.db)
         )
         # Ghép giao diện
         main_layout.addWidget(sidebar)
