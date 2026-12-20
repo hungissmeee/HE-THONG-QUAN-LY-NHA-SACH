@@ -20,12 +20,16 @@ from core.phieu_nhap.repository import PhieuNhapRepository
 from core.phieu_nhap.service import PhieuNhapService
 from core.nhan_vien import NhanVienRepository
 from core.nhan_vien import NhanVienService
+from core.hoa_don.repository import HoaDonRepository
+from core.hoa_don.service import HoaDonService
 from core.san_pham.repository import SanPhamRepository
 from core.san_pham.service import SanPhamService
 from core.khuyen_mai.repository import KhuyenMaiRepository
 from core.khuyen_mai.service import KhuyenMaiService
 from ui.san_pham.bieu_mau import ProductFormDialog
 from ui.san_pham.tim_kiem import find_matching_product_codes
+from ui.hoa_don.danh_sach import InvoiceWindow
+from ui.hoa_don.tao_bieu_mau import CreateInvoiceDialog
 
 _APP = QApplication.instance() or QApplication([])
 
