@@ -80,6 +80,40 @@ class HoaDonRepository:
         finally:
             cursor.close()
 
+    def list_active_promotions(self):
+        conn = self._connection()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                SELECT MAKM, TENKM, TYLEGIAM
+                FROM dbo.CHUONG_TRINH_KM
+                WHERE NGAYBD <= SYSDATETIME()
+                  AND NGAYKT >= SYSDATETIME()
+                  AND ISNULL(IS_DELETED, 0) = 0
+                ORDER BY TENKM
+            """)
+            return [tuple(row) for row in cursor.fetchall()]
+        finally:
+            cursor.close()
+
+    def list_available_products(self):
+        conn = self._connection()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                SELECT SP.MASP, SP.TENSP, SP.DVT, SP.GIABAN,
+                       SP.SLTON, SP.VAT, SP.BARCODE, S.ISBN
+                FROM dbo.SAN_PHAM SP
+                LEFT JOIN dbo.SACH S ON S.MASP = SP.MASP
+                WHERE ISNULL(SP.IS_DELETED, 0) = 0
+                  AND ISNULL(SP.SLTON, 0) > 0
+                ORDER BY SP.TENSP, SP.MASP
+            """)
+            keys = ("masp", "tensp", "dvt", "price", "stock", "vat", "barcode", "isbn")
+            return [dict(zip(keys, row)) for row in cursor.fetchall()]
+        finally:
+            cursor.close()
+
     def list_invoices(self, start_date, end_date, keyword=""):
         conn = self._connection()
         cursor = conn.cursor()
@@ -181,3 +215,147 @@ class HoaDonRepository:
             return {"header": header, "items": items}
         finally:
             cursor.close()
+
+    @staticmethod
+    def assert_cart_prices_unchanged(cursor, cart, promotion_code, expected_discount_rate):
+        """Đối chiếu giá/VAT và chụp giá vốn bình quân trong lúc đang khóa sản phẩm."""
+        cost_snapshots = {}
+        for product_code, item in cart.items():
+            cursor.execute("""
+                SELECT GIABAN, VAT, GIANHAP
+                FROM dbo.SAN_PHAM WITH (UPDLOCK, HOLDLOCK)
+                WHERE MASP = ? AND ISNULL(IS_DELETED, 0) = 0
+            """, product_code)
+            current = cursor.fetchone()
+            if current is None:
+                raise RuntimeError(
+                    f"Sản phẩm {product_code} đã bị xóa hoặc ngừng kinh doanh."
+                )
+            if (
+                Decimal(str(current[0])) != Decimal(str(item["price"]))
+                or Decimal(str(current[1])) != Decimal(str(item["vat"]))
+            ):
+                raise RuntimeError(
+                    f"Giá bán hoặc VAT của sản phẩm {product_code} đã thay đổi trong lúc lập hóa đơn."
+                )
+
+            cost = Decimal(str(current[2] or 0))
+            if not cost.is_finite() or cost < 0:
+                raise RuntimeError(
+                    f"Giá vốn bình quân của sản phẩm {product_code} không hợp lệ."
+                )
+            cost_snapshots[product_code] = cost
+
+        if promotion_code:
+            cursor.execute("""
+                SELECT TYLEGIAM
+                FROM dbo.CHUONG_TRINH_KM WITH (UPDLOCK, HOLDLOCK)
+                WHERE MAKM = ?
+                  AND NGAYBD <= SYSDATETIME()
+                  AND NGAYKT >= SYSDATETIME()
+                  AND ISNULL(IS_DELETED, 0) = 0
+            """, promotion_code)
+            promotion = cursor.fetchone()
+            if (
+                promotion is None
+                or Decimal(str(promotion[0])) != Decimal(str(expected_discount_rate))
+            ):
+                raise RuntimeError(
+                    "Chương trình khuyến mãi đã hết hạn hoặc thay đổi tỷ lệ giảm. Hãy tải lại biểu mẫu trước khi thanh toán."
+                )
+        return cost_snapshots
+
+    @staticmethod
+    def assert_active_shift(cursor, employee, shift):
+        """Kiểm tra lại ca từ SQL Server bên trong transaction."""
+        employee_code = (employee or {}).get("manv")
+        shift_code = (shift or {}).get("maca")
+        if not employee_code or shift_code is None:
+            raise RuntimeError("Không xác định được nhân viên hoặc ca làm việc hiện tại.")
+        cursor.execute("""
+            SELECT TOP (1) C.MACA
+            FROM dbo.NHAN_VIEN NV WITH (UPDLOCK, HOLDLOCK)
+            INNER JOIN dbo.LAMCA L WITH (UPDLOCK, HOLDLOCK) ON L.MANV = NV.MANV
+            INNER JOIN dbo.CA_LAM_VIEC C WITH (UPDLOCK, HOLDLOCK) ON C.MACA = L.MACA
+            WHERE NV.MANV = ? AND C.MACA = ?
+              AND CAST(C.NGAYLAM AS date) = CAST(SYSDATETIME() AS date)
+              AND CAST(SYSDATETIME() AS time) >= C.TGMO
+              AND CAST(SYSDATETIME() AS time) < C.TGDONG
+              AND C.TMCUOICA IS NULL
+        """, employee_code, shift_code)
+        if cursor.fetchone() is None:
+            raise RuntimeError(
+                "Ca làm việc của bạn đã kết thúc, đã được chốt hoặc không còn đăng ký hiệu lực. Hóa đơn chưa được lưu."
+            )
+
+    @staticmethod
+    def _next_invoice_code(cursor):
+        cursor.execute("""
+            SELECT COALESCE(
+                MAX(TRY_CONVERT(BIGINT, SUBSTRING(MAHD, 3, 18))), 0
+            )
+            FROM dbo.HOA_DON WITH (TABLOCKX, HOLDLOCK)
+            WHERE UPPER(LEFT(MAHD, 2)) = 'HD'
+              AND TRY_CONVERT(BIGINT, SUBSTRING(MAHD, 3, 18)) IS NOT NULL
+        """)
+        code = f"HD{int(cursor.fetchone()[0] or 0) + 1:06d}"
+        if len(code) > 20:
+            raise ValueError("Đã vượt giới hạn độ dài mã hóa đơn.")
+        return code
+
+    def create_invoice(self, payload, is_admin=False):
+        """Ghi hóa đơn/chi tiết và trừ tồn kho trong một transaction."""
+        conn = self._connection()
+        cursor = conn.cursor()
+        try:
+            employee = payload["employee"]
+            shift = payload.get("active_shift")
+            authenticated_admin = assert_employee_identity(
+                cursor, employee.get("manv")
+            )
+            if not authenticated_admin:
+                self.assert_active_shift(cursor, employee, shift)
+
+            cost_snapshots = self.assert_cart_prices_unchanged(
+                cursor,
+                payload["cart"],
+                payload.get("promotion_code"),
+                payload["discount_rate"],
+            )
+
+            invoice_code = self._next_invoice_code(cursor)
+            cursor.execute("""
+                INSERT INTO dbo.HOA_DON
+                    (MAHD, NGAYLAP, TIENKHACHDUA, TRANGTHAI, MANV, MAKM, MACA)
+                VALUES (?, SYSDATETIME(), ?, 1, ?, ?, ?)
+            """, invoice_code, payload["cash"], employee.get("manv"),
+                 payload.get("promotion_code"),
+                 shift["maca"] if shift else None)
+
+            for product_code, item in payload["cart"].items():
+                cursor.execute("""
+                    UPDATE dbo.SAN_PHAM
+                    SET SLTON = SLTON - ?
+                    WHERE MASP = ?
+                      AND ISNULL(IS_DELETED, 0) = 0
+                      AND ISNULL(SLTON, 0) >= ?
+                """, item["quantity"], product_code, item["quantity"])
+                if cursor.rowcount != 1:
+                    raise RuntimeError(
+                        f"Sản phẩm {product_code} không còn đủ tồn kho. Hóa đơn chưa được lưu."
+                    )
+                cursor.execute("""
+                    INSERT INTO dbo.CHI_TIET_HOA_DON
+                        (MAHD, MASP, DONGIA, SOLUONG, VAT, GIAVON)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                """, invoice_code, product_code, item["price"],
+                     item["quantity"], item["vat"], cost_snapshots[product_code])
+
+            conn.commit()
+            return invoice_code
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            cursor.close()
+
