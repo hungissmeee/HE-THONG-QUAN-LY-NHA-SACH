@@ -189,6 +189,37 @@ def open_supplier_detail(db, supplier_code, parent=None):
             f"Không thể mở hồ sơ nhà cung cấp {code}.\\n{error}",
         )
 
+def open_shift_detail(db, shift_id, parent=None):
+    """Mở chi tiết ca nếu tài khoản được phép xem chính ca đó."""
+    from core.ca_lam_viec.repository import CaLamViecRepository
+    from core.ca_lam_viec.service import CaLamViecService
+    from ui.ca_lam_viec.chi_tiet import ShiftDetailDialog
+
+    if not can_view_reference(db, "shifts", shift_id):
+        _deny_reference(parent, "ca làm việc này")
+        return
+
+    try:
+        service = CaLamViecService(CaLamViecRepository(db))
+        shift = service.get_shift_detail(shift_id)
+        if shift is None:
+            QMessageBox.warning(
+                parent, "Không tìm thấy ca làm việc",
+                f"Ca làm việc {shift_id} không còn tồn tại.",
+            )
+            return
+        role = current_employee_role(db).strip().casefold()
+        is_manager = role in {"quản trị hệ thống", "quản lý"}
+        employees = service.get_shift_roster(shift_id) if is_manager else None
+        ShiftDetailDialog(
+            shift, parent=parent, employees=employees, db=db
+        ).exec()
+    except Exception as error:
+        QMessageBox.critical(
+            parent, "Lỗi xem ca làm việc",
+            f"Không thể mở chi tiết ca {shift_id}.\\n{error}",
+        )
+
 def open_invoice_detail(db, invoice_code, parent=None):
     """Mở hóa đơn gốc ở chế độ chỉ xem từ một mã hóa đơn liên kết."""
     if not can_view_reference(db, "invoices"):
