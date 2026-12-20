@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 from ui.calendar_utils import configure_date_edit_calendar
 from ui.table_links import (
     connect_detail_cell, connect_detail_cells, style_link_item,
-    open_employee_detail
+    open_employee_detail, open_shift_detail,
 )
 from ui.table_sort import (
     SortableTableWidgetItem as QTableWidgetItem,
@@ -32,6 +32,7 @@ from ui.table_sort import (
     populate_table_in_batches,
 )
 from .dung_chung import money, date_text
+from .tao_bieu_mau import CreateInvoiceDialog
 from .chi_tiet import InvoiceDetailDialog
 from core.hoa_don.repository import HoaDonRepository
 from core.hoa_don.service import HoaDonService
@@ -91,6 +92,13 @@ class InvoiceWindow(QWidget):
         title.setStyleSheet("font-size: 20px; font-weight: bold;")
         top.addWidget(title)
         top.addStretch()
+
+        self.create_button = QPushButton("+ Tạo hóa đơn")
+        self.create_button.setProperty("buttonRole", "primary")
+        self.create_button.setObjectName("primaryButton")
+        self.create_button.setVisible(self.can_create)
+        self.create_button.clicked.connect(self.open_create_invoice)
+        top.addWidget(self.create_button)
 
         refresh_button = QPushButton("Làm mới")
         refresh_button.clicked.connect(self.load_invoices)
@@ -326,6 +334,43 @@ class InvoiceWindow(QWidget):
                 self, "Lỗi xem hóa đơn", str(error)
             )
 
+    def open_create_invoice(self):
+        """Mở hộp thoại lập hóa đơn mới."""
+        if not self.can_create:
+            QMessageBox.warning(
+                self, "Từ chối truy cập",
+                "Tài khoản không có quyền lập hóa đơn."
+            )
+            return
+
+        try:
+            dialog = CreateInvoiceDialog(self.db, self)
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                self.load_invoices()
+                if dialog.saved_invoice_code:
+                    ask = QMessageBox.question(
+                        self,
+                        "In hóa đơn",
+                        f"Đã tạo hóa đơn {dialog.saved_invoice_code}. "
+                        "Bạn có muốn in ngay không?",
+                        QMessageBox.StandardButton.Yes |
+                        QMessageBox.StandardButton.No,
+                        QMessageBox.StandardButton.Yes
+                    )
+                    if ask == QMessageBox.StandardButton.Yes:
+                        try:
+                            detail = InvoiceDetailDialog(
+                                self.db, dialog.saved_invoice_code, self
+                            )
+                            detail.print_invoice()
+                        except Exception as error:
+                            QMessageBox.critical(
+                                self, "Lỗi in hóa đơn", str(error)
+                            )
+        except Exception as error:
+            QMessageBox.critical(
+                self, "Không thể lập hóa đơn", str(error)
+            )
 
 
 
