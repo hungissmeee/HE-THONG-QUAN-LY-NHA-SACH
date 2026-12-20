@@ -13,6 +13,7 @@ from core.nhan_vien.service import NhanVienService
 from ui.san_pham import ProductWindow
 from ui.doi_mat_khau import ChangePasswordDialog
 from ui.nhan_vien import EmployeeWindow
+from ui.hoa_don import InvoiceWindow
 from ui.nha_cung_cap import SupplierWindow
 from ui.danh_muc import CatalogPage
 from ui.permissions import allowed_pages_for_user
@@ -69,7 +70,7 @@ class MainWindow(SidebarNavigationMixin, QMainWindow):
             {
                 "key": "sales",
                 "title": "BÁN HÀNG",
-                "pages": ["promotions"],
+                "pages": ["invoices", "promotions"],
                 "expanded": True,
             },
             {
@@ -250,7 +251,9 @@ class MainWindow(SidebarNavigationMixin, QMainWindow):
                 "employees", "Nhân viên", lambda: EmployeeWindow(self.db)
             )
 
-
+        add_allowed_page(
+            "invoices", "Hóa đơn", lambda: InvoiceWindow(self.db)
+        )
         add_allowed_page(
             "authors", "Tác giả", lambda: CatalogPage(self.db, "authors")
         )
