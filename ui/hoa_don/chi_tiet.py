@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 from ui.table_links import (
     connect_detail_cell, style_link_item, make_authorized_label,
     open_product_detail as show_product_detail, open_employee_detail,
+    open_shift_detail,
 )
 from ui.table_sort import (
     SortableTableWidgetItem as QTableWidgetItem,
@@ -100,6 +101,11 @@ class InvoiceDetailDialog(QDialog):
 
         info = QGroupBox("Thông tin hóa đơn")
         form = QFormLayout(info)
+        shift_text = (
+            f"Ca {self.header['soca']} | Mã ca: {self.header['maca']} | "
+            f"{format_report_date(self.header['ngaylam'], include_time=False)} | "
+            f"{time_text(self.header['tgmo'])} - {time_text(self.header['tgdong'])}"
+        ) if self.header["maca"] is not None else "Không có thông tin ca"
 
         form.addRow("Mã hóa đơn:", QLabel(str(self.header["mahd"])))
         form.addRow("Ngày, giờ lập:", QLabel(date_text(self.header["ngaylap"])))
@@ -109,6 +115,18 @@ class InvoiceDetailDialog(QDialog):
             lambda: open_employee_detail(self.db, self.header["manv"], self),
             "Nhấn để xem hồ sơ nhân viên.",
         )
+        form.addRow("Nhân viên:", employee_link)
+        form.addRow("Vai trò:", QLabel(str(self.header["vaitro"] or "")))
+        if self.header["maca"] is not None:
+            shift_link = make_authorized_label(
+                self.db, "shifts", shift_text,
+                lambda: open_shift_detail(self.db, self.header["maca"], self),
+                "Nhấn để xem chi tiết ca làm việc.",
+                record_id=self.header["maca"],
+            )
+        else:
+            shift_link = QLabel(shift_text)
+        form.addRow("Ca làm việc:", shift_link)
         status = self.header["status"]
         status_text = "Đã hủy" if status == 0 else (
             "Đã thanh toán" if status == 1 else "Không xác định"
@@ -192,6 +210,15 @@ class InvoiceDetailDialog(QDialog):
         h = self.header
         subtotal, discount, total, change = self._totals()
 
+        shift_text = (
+            f"Ca {h['soca']} | Mã ca: {h['maca']}<br>"
+            f"Ngày ca: {format_report_date(h['ngaylam'], include_time=False)}<br>"
+            f"Giờ ca: {time_text(h['tgmo'])} - {time_text(h['tgdong'])}"
+        ) if h["maca"] is not None else "Không có thông tin ca"
+        status_text = "ĐÃ HỦY" if h["status"] == 0 else (
+            "ĐÃ THANH TOÁN" if h["status"] == 1 else "KHÔNG XÁC ĐỊNH"
+        )
+
         item_rows = []
         for item in self.items:
             item_rows.append(
@@ -257,6 +284,8 @@ class InvoiceDetailDialog(QDialog):
                 <p><b>Nhân viên:</b> {escape(str(h['tennv'] or ''))}</p>
                 <p><b>Mã nhân viên:</b> {escape(str(h['manv'] or ''))}</p>
                 <p><b>Vai trò:</b> {escape(str(h['vaitro'] or ''))}</p>
+                <p><b>Trạng thái:</b> {status_text}</p>
+                <p><b>Ca làm việc:</b><br>{shift_text}</p>
             </div>
             {promo}
             <div class='dash'></div>
