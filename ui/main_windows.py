@@ -273,6 +273,7 @@ class MainWindow(SidebarNavigationMixin, QMainWindow):
         add_allowed_page(
             "promotions", "Khuyến mãi", lambda: PromotionWindow(self.db)
         )
+
         # Ghép giao diện
         main_layout.addWidget(sidebar)
         main_layout.addWidget(content)
