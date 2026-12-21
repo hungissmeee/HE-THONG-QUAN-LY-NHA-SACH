@@ -31,6 +31,11 @@ class CaLamViecService:
             self._validate_shift_id(shift_id), username
         )
 
+    def record_closing_cash(self, shift_id, username, amount):
+        shift_id = self._validate_shift_id(shift_id)
+        value = self.parse_cash(amount, "tiền cuối ca")
+        return self.repository.record_closing_cash(shift_id, username, value)
+
     def create_shift(self, data, is_manager=False):
         if not is_manager:
             raise PermissionError("Chỉ Quản lý/Admin mới được tạo ca làm việc.")
