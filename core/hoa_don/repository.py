@@ -1,10 +1,61 @@
 """Repository SQL và transaction cho nghiệp vụ hóa đơn bán hàng."""
 
-from decimal import Decimal
+import re
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
 
 from core.sql_support import (
     assert_employee_identity, resolve_connection, restore_and_activate_product,
 )
+
+
+MONEY_QUANT = Decimal("0.01")
+
+
+def checked_amount(value, field):
+    """Không tự làm tròn tiền nhập hoặc tỷ lệ do người dùng cung cấp."""
+    if isinstance(value, str) and not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", value.strip()):
+        raise ValueError(f"{field} sai định dạng.")
+    try:
+        amount = Decimal(str(value))
+        if amount.is_finite() and amount >= 0 and amount == amount.quantize(MONEY_QUANT):
+            return amount.quantize(MONEY_QUANT) if amount else Decimal("0.00")
+    except InvalidOperation:
+        pass
+    raise ValueError(f"{field} phải là số không âm, tối đa 2 chữ số thập phân.")
+
+
+def promotion_rate(code, value):
+    if not str(code or "").strip():
+        if value is None or checked_amount(value, "Tỷ lệ giảm") == 0:
+            return Decimal("0.00")
+        raise ValueError("Chưa chọn mã khuyến mãi.")
+    rate = checked_amount(value, "Tỷ lệ giảm")
+    if not 0 < rate <= 100:
+        raise ValueError("Tỷ lệ giảm phải lớn hơn 0 và không quá 100%.")
+    return rate
+
+
+def invoice_totals(subtotal, rate):
+    """Đơn giá đã gồm VAT. Chỉ làm tròn khoản giảm trên toàn hóa đơn."""
+    subtotal = checked_amount(subtotal, "Tiền hàng")
+    rate = checked_amount(rate, "Tỷ lệ giảm")
+    if rate > 100:
+        raise ValueError("Tỷ lệ giảm vượt quá 100%.")
+    with localcontext() as ctx:
+        ctx.prec += 6
+        discount = (subtotal * rate / 100).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+    return subtotal, discount, subtotal - discount
+
+
+def payment_change(cash, total):
+    cash = checked_amount(cash, "Tiền khách đưa")
+    if cash < total:
+        raise ValueError(f"Khách còn thiếu {total - cash}.")
+    return cash - total
+
+
+class PromotionChangedError(RuntimeError):
+    pass
 
 
 class HoaDonRepository:
@@ -89,6 +140,8 @@ class HoaDonRepository:
                 FROM dbo.CHUONG_TRINH_KM
                 WHERE NGAYBD <= SYSDATETIME()
                   AND NGAYKT >= SYSDATETIME()
+                  AND TYLEGIAM > 0 AND TYLEGIAM <= 100
+                  AND TYLEGIAM = ROUND(TYLEGIAM, 2)
                   AND ISNULL(IS_DELETED, 0) = 0
                 ORDER BY TENKM
             """)
@@ -122,13 +175,8 @@ class HoaDonRepository:
                 SELECT
                     HD.MAHD, HD.NGAYLAP, HD.MANV, NV.TENNV,
                     HD.MACA, C.SOCA, HD.TIENKHACHDUA,
-                    COALESCE(SUM(CT.DONGIA * CT.SOLUONG), 0)
-                        - ROUND(
-                            COALESCE(SUM(CT.DONGIA * CT.SOLUONG), 0)
-                                * COALESCE(KM.TYLEGIAM, 0) / 100.0,
-                            2
-                        ) AS TOTAL_AMOUNT,
-                    HD.TRANGTHAI
+                    COALESCE(SUM(CT.DONGIA * CT.SOLUONG), 0),
+                    HD.TRANGTHAI, HD.MAKM, KM.TYLEGIAM
                 FROM dbo.HOA_DON HD
                 LEFT JOIN dbo.NHAN_VIEN NV ON NV.MANV = HD.MANV
                 LEFT JOIN dbo.CA_LAM_VIEC C ON C.MACA = HD.MACA
@@ -161,11 +209,20 @@ class HoaDonRepository:
             sql += """
                 GROUP BY HD.MAHD, HD.NGAYLAP, HD.MANV, NV.TENNV,
                          HD.MACA, C.SOCA, HD.TIENKHACHDUA, HD.TRANGTHAI,
-                         KM.TYLEGIAM
+                         HD.MAKM, KM.TYLEGIAM
                 ORDER BY HD.NGAYLAP DESC, HD.MAHD DESC
             """
             cursor.execute(sql, *params)
-            return [tuple(row) for row in cursor.fetchall()]
+            rows = []
+            for row in cursor.fetchall():
+                try:
+                    rate = promotion_rate(row[9], row[10])
+                    total = invoice_totals(row[7], rate)[2]
+                except ValueError:
+                    # Thiếu dữ liệu KM cũ: không tự tính lại theo giá đầy đủ.
+                    total = None
+                rows.append(tuple(row[:7]) + (total, row[8]))
+            return rows
         finally:
             cursor.close()
 
@@ -253,6 +310,8 @@ class HoaDonRepository:
                 WHERE MAKM = ?
                   AND NGAYBD <= SYSDATETIME()
                   AND NGAYKT >= SYSDATETIME()
+                  AND TYLEGIAM > 0 AND TYLEGIAM <= 100
+                  AND TYLEGIAM = ROUND(TYLEGIAM, 2)
                   AND ISNULL(IS_DELETED, 0) = 0
             """, promotion_code)
             promotion = cursor.fetchone()
@@ -260,7 +319,7 @@ class HoaDonRepository:
                 promotion is None
                 or Decimal(str(promotion[0])) != Decimal(str(expected_discount_rate))
             ):
-                raise RuntimeError(
+                raise PromotionChangedError(
                     "Chương trình khuyến mãi đã hết hạn hoặc thay đổi tỷ lệ giảm. Hãy tải lại biểu mẫu trước khi thanh toán."
                 )
         return cost_snapshots
@@ -286,6 +345,13 @@ class HoaDonRepository:
         if cursor.fetchone() is None:
             raise RuntimeError(
                 "Ca làm việc của bạn đã kết thúc, đã được chốt hoặc không còn đăng ký hiệu lực. Hóa đơn chưa được lưu."
+            )
+
+    @staticmethod
+    def assert_no_return_vouchers(has_return_vouchers):
+        if has_return_vouchers:
+            raise RuntimeError(
+                "Không thể hủy hóa đơn đã phát sinh phiếu đổi trả. Hãy xử lý chứng từ đổi trả trước."
             )
 
     @staticmethod
@@ -323,6 +389,16 @@ class HoaDonRepository:
                 payload["discount_rate"],
             )
 
+            rate = promotion_rate(payload.get("promotion_code"), payload["discount_rate"])
+            subtotal = sum(
+                item["price"] * item["quantity"] for item in payload["cart"].values()
+            )
+            totals = invoice_totals(subtotal, rate)
+            change = payment_change(payload["cash"], totals[2])
+            for key, expected in zip(("subtotal", "discount", "total", "change"), (*totals, change)):
+                if key in payload and payload[key] != expected:
+                    raise ValueError("Số tiền thanh toán đã thay đổi. Vui lòng kiểm tra lại.")
+
             invoice_code = self._next_invoice_code(cursor)
             cursor.execute("""
                 INSERT INTO dbo.HOA_DON
@@ -358,4 +434,3 @@ class HoaDonRepository:
             raise
         finally:
             cursor.close()
-
