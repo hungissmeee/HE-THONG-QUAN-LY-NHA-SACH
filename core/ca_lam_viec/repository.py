@@ -523,3 +523,54 @@ class CaLamViecRepository:
             return [tuple(row) for row in cursor.fetchall()]
         finally:
             cursor.close()
+
+    def delete_shift(self, shift_id):
+        """Chỉ xóa ca chưa bắt đầu, chưa chốt và chưa phát sinh hóa đơn."""
+        conn = self._connection()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                SELECT
+                    CASE
+                        WHEN TGMO IS NOT NULL
+                         AND DATEADD(
+                                SECOND,
+                                DATEDIFF(SECOND, CAST('00:00:00' AS TIME), TGMO),
+                                CAST(CAST(NGAYLAM AS DATE) AS DATETIME2)
+                             ) > SYSDATETIME()
+                         AND TMCUOICA IS NULL
+                        THEN 1 ELSE 0
+                    END
+                FROM dbo.CA_LAM_VIEC WITH (UPDLOCK, HOLDLOCK)
+                WHERE MACA = ?
+            """, int(shift_id))
+            row = cursor.fetchone()
+            if row is None:
+                raise LookupError("Ca làm việc không còn tồn tại.")
+            if not bool(row[0]):
+                raise ValueError(
+                    "Chỉ được xóa ca chưa bắt đầu và chưa chốt tiền cuối ca."
+                )
+
+            cursor.execute("""
+                SELECT TOP 1 MAHD
+                FROM dbo.HOA_DON WITH (UPDLOCK, HOLDLOCK)
+                WHERE MACA = ?
+            """, int(shift_id))
+            if cursor.fetchone() is not None:
+                raise ValueError(
+                    "Không thể xóa ca vì đã có hóa đơn liên kết với ca này."
+                )
+
+            # LAMCA tu dong duoc xoa boi FK ON DELETE CASCADE khi xoa ca.
+            # Quan ly khong can va khong duoc cap quyen DELETE truc tiep tren LAMCA.
+            cursor.execute("DELETE FROM dbo.CA_LAM_VIEC WHERE MACA = ?", int(shift_id))
+            if cursor.rowcount != 1:
+                raise RuntimeError("Không thể xóa ca làm việc đã chọn.")
+            conn.commit()
+            return True
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            cursor.close()

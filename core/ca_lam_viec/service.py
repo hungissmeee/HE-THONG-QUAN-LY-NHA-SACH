@@ -99,6 +99,11 @@ class CaLamViecService:
     def get_shift_roster(self, shift_id):
         return self.repository.get_shift_roster(self._validate_shift_id(shift_id))
 
+    def delete_shift(self, shift_id, is_manager=False):
+        if not is_manager:
+            raise PermissionError("Chỉ Quản lý/Admin mới được xóa ca làm việc.")
+        return self.repository.delete_shift(self._validate_shift_id(shift_id))
+
     @staticmethod
     def _validate_shift_id(shift_id):
         try:
