@@ -111,6 +111,11 @@ class ShiftDetailDialog(QDialog):
             register_button.clicked.connect(self._register)
             actions.addWidget(register_button)
 
+        if self.on_closing_cash is not None:
+            cash_button = QPushButton("Ghi tiền cuối ca")
+            cash_button.clicked.connect(self._record_closing_cash)
+            actions.addWidget(cash_button)
+
         if self.on_delete is not None:
             delete_button = QPushButton("Xóa ca làm việc")
             delete_button.setObjectName("dangerButton")
@@ -143,6 +148,14 @@ class ShiftDetailDialog(QDialog):
         if self.on_delete is None:
             return
         callback = self.on_delete
+        self.accept()
+        callback()
+
+    def _register(self):
+        """Đóng popup rồi gọi quy trình đăng ký ca hiện có."""
+        if self.on_register is None:
+            return
+        callback = self.on_register
         self.accept()
         callback()
 

@@ -335,6 +335,27 @@ class ShiftWindow(QWidget):
         except Exception as error:
             self._show_db_error("Không thể đăng ký ca", error)
 
+    def _record_closing_cash(self, maca):
+        if not self.is_accountant:
+            QMessageBox.warning(self, "Không có quyền", "Chỉ nhân viên có vai trò Kế toán được ghi tiền mặt cuối ca.")
+            return
+        amount_text, ok = QInputDialog.getText(self, "Ghi tiền mặt cuối ca", "Nhập tổng tiền mặt cuối ca của cả ca (VNĐ):")
+        if not ok:
+            return
+        try:
+            closing_cash = self.service.parse_cash(amount_text, "tiền cuối ca")
+        except ValueError as error:
+            QMessageBox.warning(self, "Số tiền không hợp lệ", str(error))
+            return
+        answer = QMessageBox.question(self, "Xác nhận ghi tiền cuối ca", f"Xác nhận ghi tiền mặt cuối ca {maca} với số tiền {closing_cash:,.2f} VNĐ?", QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.service.record_closing_cash(maca, self.username, closing_cash)
+            QMessageBox.information(self, "Ghi tiền cuối ca thành công", "Đã ghi tiền mặt cuối ca. Mỗi ca chỉ được ghi một lần.")
+            self.refresh_employee_view()
+        except Exception as error:
+            self._show_db_error("Không thể ghi tiền cuối ca", error)
 
     def _build_manager_ui(self):
         """Tạo giao diện quản lý lịch ca và danh sách nhân viên theo ca."""
