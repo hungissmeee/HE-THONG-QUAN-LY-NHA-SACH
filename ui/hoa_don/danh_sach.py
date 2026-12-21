@@ -34,7 +34,7 @@ from ui.table_sort import (
 from .dung_chung import money, date_text
 from .tao_bieu_mau import CreateInvoiceDialog
 from .chi_tiet import InvoiceDetailDialog
-from core.hoa_don.repository import HoaDonRepository
+from core.hoa_don.repository import HoaDonRepository, checked_amount
 from core.hoa_don.service import HoaDonService
 
 
@@ -164,10 +164,10 @@ class InvoiceWindow(QWidget):
         filters.addWidget(clear_button)
         root.addLayout(filters)
 
-        self.table = QTableWidget(0, 8)
+        self.table = QTableWidget(0, 9)
         self.table.setHorizontalHeaderLabels([
             "Mã hóa đơn", "Ngày lập", "Nhân viên", "Mã ca",
-            "Số ca", "Tổng thanh toán", "Tiền khách đưa", "Trạng thái"
+            "Số ca", "Tổng thanh toán", "Tiền khách đưa", "Trạng thái", "Tiền thừa"
         ])
 
         prepare_sortable_table(
@@ -263,16 +263,30 @@ class InvoiceWindow(QWidget):
 
             def append_row(i, row):
                 self.table.insertRow(i)
+                status = {0: "Đã hủy", 1: "Đã thanh toán"}.get(row[8], "Không xác định")
+                balance = "—"
+                try:
+                    cash = checked_amount(row[6], "Tiền khách đưa")
+                    total = checked_amount(row[7], "Tổng thanh toán")
+                    if row[8] == 1:
+                        if cash < total:
+                            status = "Cần kiểm tra"
+                            balance = f"Thiếu {money(total - cash)}"
+                        else:
+                            balance = money(cash - total)
+                except ValueError:
+                    if row[8] == 1:
+                        status = "Cần kiểm tra"
                 values = [
                     row[0], date_text(row[1]),
                     f"{row[3] or ''} ({row[2] or ''})",
-                    row[4], row[5], money(row[7]), money(row[6]),
-                    "Đã hủy" if row[8] == 0 else (
-                        "Đã thanh toán" if row[8] == 1 else "Không xác định"
-                    ),
+                    row[4], row[5], money(row[7]) if row[7] is not None else "—",
+                    money(row[6]) if row[6] is not None else "—", status, balance,
                 ]
                 for col, value in enumerate(values):
                     item = QTableWidgetItem(str(value or ""))
+                    if col == 7:
+                        item.setData(Qt.ItemDataRole.UserRole, row[8])
                     self.table.setItem(i, col, item)
 
             def on_finished():
@@ -296,7 +310,7 @@ class InvoiceWindow(QWidget):
         invoice_item = self.table.item(row, 0)
         is_active = (
             status_item is not None
-            and status_item.text() == "Đã thanh toán"
+            and status_item.data(Qt.ItemDataRole.UserRole) == 1
         )
         invoice_code = invoice_item.text().strip() if invoice_item else ""
         self._selected_can_cancel = bool(is_active and invoice_code)
