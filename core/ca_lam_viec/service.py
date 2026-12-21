@@ -31,6 +31,31 @@ class CaLamViecService:
             self._validate_shift_id(shift_id), username
         )
 
+    def create_shift(self, data, is_manager=False):
+        if not is_manager:
+            raise PermissionError("Chỉ Quản lý/Admin mới được tạo ca làm việc.")
+        data = dict(data or {})
+        try:
+            shift_number = int(str(data.get("soca")).strip())
+        except (TypeError, ValueError):
+            raise ValueError("Số ca không hợp lệ.")
+        if shift_number not in self.SHIFT_SCHEDULE:
+            raise ValueError("Chỉ được tạo ca 1, ca 2 hoặc ca 3.")
+        date_value = str(data.get("ngaylam") or "").strip()
+        try:
+            from datetime import date
+            parsed_date = date.fromisoformat(date_value)
+        except (TypeError, ValueError):
+            raise ValueError("Ngày làm không hợp lệ.")
+        start, end = self.SHIFT_SCHEDULE[shift_number]
+        opening_cash = self.parse_cash(data.get("tmdauca"), "tiền đầu ca")
+        return self.repository.create_shift({
+            "soca": shift_number,
+            "ngaylam": parsed_date.isoformat(),
+            "tgmo": start,
+            "tgdong": end,
+            "tmdauca": opening_cash,
+        })
 
     def get_manager_summary(self):
         return self.repository.get_manager_summary()

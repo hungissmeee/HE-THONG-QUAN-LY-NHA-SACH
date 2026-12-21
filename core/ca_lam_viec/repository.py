@@ -195,6 +195,39 @@ class CaLamViecRepository:
             cursor.close()
 
 
+    def create_shift(self, values):
+        """Tạo một trong ba ca cố định; UNIQUE(NGAYLAM, SOCA) chặn race condition."""
+        conn = self._connection()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                SELECT COUNT(*)
+                FROM dbo.CA_LAM_VIEC WITH (UPDLOCK, HOLDLOCK)
+                WHERE CONVERT(date, NGAYLAM) = ? AND SOCA = ?
+            """, values["ngaylam"], values["soca"])
+            if int(cursor.fetchone()[0] or 0) > 0:
+                raise ValueError(
+                    f"Ca {values['soca']} đã tồn tại trong ngày {values['ngaylam']}."
+                )
+            cursor.execute("""
+                INSERT INTO dbo.CA_LAM_VIEC
+                    (SOCA, TGMO, TGDONG, NGAYLAM, TMDAUCA, TMCUOICA)
+                OUTPUT INSERTED.MACA
+                VALUES (?, ?, ?, ?, ?, NULL)
+            """, values["soca"], values["tgmo"], values["tgdong"],
+                 values["ngaylam"], values["tmdauca"])
+            row = cursor.fetchone()
+            if row is None:
+                raise RuntimeError("SQL Server không trả về mã ca vừa tạo.")
+            shift_id = int(row[0])
+            conn.commit()
+            return shift_id
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            cursor.close()
+
     def get_manager_summary(self):
         conn = self._connection()
         cursor = conn.cursor()
