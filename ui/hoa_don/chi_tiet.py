@@ -37,7 +37,9 @@ from ui.table_sort import (
 )
 from .dung_chung import MONEY_QUANT, Decimal, ROUND_HALF_UP, money, as_decimal, date_text, time_text
 from ui.formatters import format_report_date
-from core.hoa_don.repository import HoaDonRepository
+from core.hoa_don.repository import (
+    HoaDonRepository, checked_amount, invoice_totals, promotion_rate,
+)
 from core.hoa_don.service import HoaDonService
 
 
@@ -58,12 +60,12 @@ class InvoiceDetailDialog(QDialog):
     def _load_invoice(self):
         data = self.service.get_invoice_detail(self.invoice_code)
         header = data["header"]
-        header["cash"] = as_decimal(header.get("cash"))
-        header["discount_rate"] = as_decimal(header.get("discount_rate"))
+        header["cash"] = checked_amount(header.get("cash"), "Tiền khách đưa")
+        header["discount_rate"] = promotion_rate(header.get("makm"), header.get("discount_rate"))
         items = []
         for source in data["items"]:
             item = dict(source)
-            item["price"] = as_decimal(item.get("price"))
+            item["price"] = checked_amount(item.get("price"), "Đơn giá")
             item["quantity"] = int(item.get("quantity") or 0)
             item["vat"] = as_decimal(item.get("vat"))
             item["line_total"] = (item["price"] * item["quantity"]).quantize(
@@ -84,12 +86,7 @@ class InvoiceDetailDialog(QDialog):
             (item["line_total"] for item in self.items),
             Decimal("0.00")
         ).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
-        discount = (
-            subtotal * self.header["discount_rate"] / Decimal("100")
-        ).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
-        total = (subtotal - discount).quantize(
-            MONEY_QUANT, rounding=ROUND_HALF_UP
-        )
+        subtotal, discount, total = invoice_totals(subtotal, self.header["discount_rate"])
         change = self.header["cash"] - total
         return subtotal, discount, total, change
 
@@ -127,10 +124,13 @@ class InvoiceDetailDialog(QDialog):
         else:
             shift_link = QLabel(shift_text)
         form.addRow("Ca làm việc:", shift_link)
+        subtotal, discount, total, change = self._totals()
         status = self.header["status"]
         status_text = "Đã hủy" if status == 0 else (
             "Đã thanh toán" if status == 1 else "Không xác định"
         )
+        if status == 1 and change < 0:
+            status_text = "Cần kiểm tra tiền thanh toán"
         form.addRow("Trạng thái:", QLabel(status_text))
         if self.header["makm"]:
             form.addRow(
@@ -176,7 +176,6 @@ class InvoiceDetailDialog(QDialog):
 
         root.addWidget(self.table, 1)
 
-        subtotal, discount, total, change = self._totals()
         summary = QGroupBox("Thanh toán")
         summary_form = QFormLayout(summary)
         summary_form.addRow(
@@ -191,7 +190,7 @@ class InvoiceDetailDialog(QDialog):
         summary_form.addRow(
             "Tiền khách đưa:", QLabel(money(self.header["cash"]))
         )
-        summary_form.addRow("Tiền thừa:", QLabel(money(change)))
+        summary_form.addRow("Còn thiếu:" if change < 0 else "Tiền thừa:", QLabel(money(abs(change))))
         root.addWidget(summary)
 
         buttons = QHBoxLayout()
@@ -219,6 +218,8 @@ class InvoiceDetailDialog(QDialog):
             "ĐÃ THANH TOÁN" if h["status"] == 1 else "KHÔNG XÁC ĐỊNH"
         )
 
+        if h["status"] == 1 and change < 0:
+            status_text = "CẦN KIỂM TRA TIỀN THANH TOÁN"
         item_rows = []
         for item in self.items:
             item_rows.append(
@@ -302,7 +303,7 @@ class InvoiceDetailDialog(QDialog):
                 <tr><td>Giảm giá</td><td>-{money(discount)}</td></tr>
                 <tr class='total'><td>TỔNG THANH TOÁN</td><td>{money(total)}</td></tr>
                 <tr><td>Tiền khách đưa</td><td>{money(h['cash'])}</td></tr>
-                <tr><td>Tiền thừa</td><td>{money(change)}</td></tr>
+                <tr><td>{"Còn thiếu" if change < 0 else "Tiền thừa"}</td><td>{money(abs(change))}</td></tr>
             </table>
             <div class='dash'></div>
             <p class='thanks'>Cảm ơn quý khách!</p>
