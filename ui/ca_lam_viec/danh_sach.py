@@ -681,6 +681,21 @@ class ShiftWindow(QWidget):
             ) if can_delete else None,
         ).exec()
 
+    def delete_shift(self, maca):
+        if not self.is_manager:
+            QMessageBox.warning(self, "Không có quyền", "Chỉ Quản lý/Admin mới được xóa ca làm việc.")
+            return
+        answer = QMessageBox.question(self, "Xác nhận xóa ca", f"Bạn có chắc muốn xóa ca làm việc mã {maca}?\n\nCa chỉ được xóa nếu chưa bắt đầu và chưa có hóa đơn liên kết. Các đăng ký nhân viên của ca này cũng sẽ bị xóa.", QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.service.delete_shift(maca, is_manager=self.is_manager)
+            QMessageBox.information(self, "Thành công", f"Đã xóa ca làm việc mã {maca}.")
+            self.refresh_manager_view()
+        except (ValueError, LookupError, PermissionError) as error:
+            QMessageBox.warning(self, "Không thể xóa ca", str(error))
+        except Exception as error:
+            self._show_db_error("Không thể xóa ca làm việc", error)
 
     def _get_shift_roster(self, maca):
         try:
