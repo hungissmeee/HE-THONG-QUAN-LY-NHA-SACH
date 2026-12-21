@@ -111,6 +111,12 @@ class ShiftDetailDialog(QDialog):
             register_button.clicked.connect(self._register)
             actions.addWidget(register_button)
 
+        if self.on_delete is not None:
+            delete_button = QPushButton("Xóa ca làm việc")
+            delete_button.setObjectName("dangerButton")
+            delete_button.clicked.connect(self._delete_shift)
+            actions.addWidget(delete_button)
+
         actions.addStretch()
         close_button = QPushButton("Đóng")
         close_button.clicked.connect(self.reject)
@@ -132,11 +138,18 @@ class ShiftDetailDialog(QDialog):
             return
         open_employee_detail(self.db, values[0], self)
 
-
-    def _register(self):
-        """Đóng popup rồi gọi quy trình đăng ký ca hiện có."""
-        if self.on_register is None:
+    def _delete_shift(self):
+        """Đóng popup và yêu cầu màn hình quản lý kiểm tra/xóa ca trong transaction."""
+        if self.on_delete is None:
             return
-        callback = self.on_register
+        callback = self.on_delete
+        self.accept()
+        callback()
+
+    def _record_closing_cash(self):
+        """Đóng popup rồi gọi quy trình ghi tiền cuối ca hiện có."""
+        if self.on_closing_cash is None:
+            return
+        callback = self.on_closing_cash
         self.accept()
         callback()

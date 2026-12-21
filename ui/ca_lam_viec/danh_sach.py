@@ -35,6 +35,7 @@ from ui.table_sort import (
     resume_table_sorting,
     populate_table_in_batches,
 )
+from .tao_bieu_mau import ShiftCreateDialog
 from .chi_tiet import ShiftDetailDialog
 from ui.permissions import is_admin_account
 from core.ca_lam_viec.repository import CaLamViecRepository
@@ -347,6 +348,9 @@ class ShiftWindow(QWidget):
         header.addWidget(title)
         header.addStretch()
 
+        self.add_shift_button = QPushButton("+ Thêm ca")
+        self.add_shift_button.clicked.connect(self.add_shift)
+        header.addWidget(self.add_shift_button)
 
         self.manager_server_time_label = QLabel("Thời gian hệ thống: --")
         header.addWidget(self.manager_server_time_label)
@@ -467,6 +471,21 @@ class ShiftWindow(QWidget):
         # Phần chiều cao dư được dồn xuống cuối trang thay vì làm giãn hai khung bảng.
         root.addStretch(1)
 
+    def add_shift(self):
+        if not self.is_manager:
+            QMessageBox.warning(self, "Không có quyền", "Chỉ Quản lý/Admin mới được thêm ca.")
+            return
+        dialog = ShiftCreateDialog(self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        try:
+            shift_id = self.service.create_shift(dialog.get_values(), is_manager=self.is_manager)
+            QMessageBox.information(self, "Thành công", f"Đã tạo ca làm việc thành công.\nMã ca: {shift_id}")
+            self.refresh_manager_view()
+        except ValueError as error:
+            QMessageBox.warning(self, "Không thể tạo ca", str(error))
+        except Exception as error:
+            self._show_db_error("Không thể tạo ca làm việc", error)
 
     def refresh_manager_view(self):
         try:
@@ -662,6 +681,21 @@ class ShiftWindow(QWidget):
             ) if can_delete else None,
         ).exec()
 
+    def delete_shift(self, maca):
+        if not self.is_manager:
+            QMessageBox.warning(self, "Không có quyền", "Chỉ Quản lý/Admin mới được xóa ca làm việc.")
+            return
+        answer = QMessageBox.question(self, "Xác nhận xóa ca", f"Bạn có chắc muốn xóa ca làm việc mã {maca}?\n\nCa chỉ được xóa nếu chưa bắt đầu và chưa có hóa đơn liên kết. Các đăng ký nhân viên của ca này cũng sẽ bị xóa.", QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.service.delete_shift(maca, is_manager=self.is_manager)
+            QMessageBox.information(self, "Thành công", f"Đã xóa ca làm việc mã {maca}.")
+            self.refresh_manager_view()
+        except (ValueError, LookupError, PermissionError) as error:
+            QMessageBox.warning(self, "Không thể xóa ca", str(error))
+        except Exception as error:
+            self._show_db_error("Không thể xóa ca làm việc", error)
 
     def _get_shift_roster(self, maca):
         try:
