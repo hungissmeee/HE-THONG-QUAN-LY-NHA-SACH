@@ -143,3 +143,6 @@ class ShiftCreateDialog(QDialog):
             "tmdauca": opening_cash,
             "tmcuoica": None,
         }
+
+
+

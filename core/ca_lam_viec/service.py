@@ -36,7 +36,7 @@ class CaLamViecService:
             raise PermissionError("Chỉ Quản lý/Admin mới được tạo ca làm việc.")
         data = dict(data or {})
         try:
-            shift_number = int(str(data.get("soca")).strip())
+            shift_number = int(data.get("soca"))
         except (TypeError, ValueError):
             raise ValueError("Số ca không hợp lệ.")
         if shift_number not in self.SHIFT_SCHEDULE:

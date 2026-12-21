@@ -146,10 +146,10 @@ class ShiftDetailDialog(QDialog):
         self.accept()
         callback()
 
-    def _register(self):
-        """Đóng popup rồi gọi quy trình đăng ký ca hiện có."""
-        if self.on_register is None:
+    def _record_closing_cash(self):
+        """Đóng popup rồi gọi quy trình ghi tiền cuối ca hiện có."""
+        if self.on_closing_cash is None:
             return
-        callback = self.on_register
+        callback = self.on_closing_cash
         self.accept()
         callback()
