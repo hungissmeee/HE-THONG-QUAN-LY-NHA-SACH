@@ -1,5 +1,8 @@
 """CreateInvoiceDialog: thành phần giao diện nghiệp vụ hóa đơn."""
 
+import re
+from decimal import Decimal
+
 from PySide6.QtCore import Qt, QStringListModel, QTimer
 from PySide6.QtWidgets import (
     QDialog,
@@ -19,10 +22,13 @@ from ui.table_sort import (
     SortableTableWidgetItem as QTableWidgetItem,
 )
 from ui.product_table import ProductTableWidget
-from .dung_chung import MONEY_QUANT, Decimal, InvalidOperation, ROUND_HALF_UP, money, as_decimal, date_text, time_text
+from .dung_chung import money, as_decimal, date_text, time_text
 from ui.permissions import is_admin_account
 from ui.san_pham.tim_kiem import find_matching_product_codes
-from core.hoa_don.repository import HoaDonRepository
+from core.hoa_don.repository import (
+    HoaDonRepository, PromotionChangedError, checked_amount, invoice_totals,
+    payment_change, promotion_rate,
+)
 from core.hoa_don.service import HoaDonService
 
 
@@ -153,23 +159,30 @@ class CreateInvoiceDialog(QDialog):
             "font-size: 18px; font-weight: bold; color: #16A34A;"
         )
         self.cash_input = QLineEdit()
-        self.cash_input.setPlaceholderText("Nhập tiền khách đưa")
+        self.cash_input.setPlaceholderText("Ví dụ 100000 hoặc 100.000,50")
         self.cash_input.textChanged.connect(self.update_totals)
         self.change_label = QLabel("0,00")
         totals_form.addRow("Tiền hàng (đã gồm VAT):", self.subtotal_label)
         totals_form.addRow("Giảm giá:", self.discount_label)
         totals_form.addRow("Khách cần trả:", self.total_label)
-        totals_form.addRow("Tiền khách đưa:", self.cash_input)
-        totals_form.addRow("Tiền thừa:", self.change_label)
+        self.cash_preview = QLabel()
+        cash_row = QHBoxLayout()
+        cash_row.addWidget(self.cash_input, 1)
+        cash_row.addWidget(self.cash_preview)
+        totals_form.addRow("Tiền khách đưa:", cash_row)
+        self.balance_title = QLabel("Tiền thừa:")
+        totals_form.addRow(self.balance_title, self.change_label)
         bottom.addWidget(totals_group, 2)
 
         actions = QVBoxLayout()
         actions.addStretch()
         self.save_button = QPushButton("Lưu hóa đơn")
+        self.save_button.setAutoDefault(False)
         self.save_button.setProperty("buttonRole", "primary")
         self.save_button.setObjectName("primaryButton")
         self.save_button.clicked.connect(self.save_invoice)
         self.cancel_button = QPushButton("Đóng")
+        self.cancel_button.setAutoDefault(False)
         self.cancel_button.clicked.connect(self.reject)
         actions.addWidget(self.save_button)
         actions.addWidget(self.cancel_button)
@@ -185,9 +198,16 @@ class CreateInvoiceDialog(QDialog):
         table.setItem(row, column, item)
 
     def _load_promotions(self):
+        self.promotion_combo.setCurrentIndex(0)
+        while self.promotion_combo.count() > 1:
+            self.promotion_combo.removeItem(1)
+        self.promotions.clear()
         for code, name, rate in self.service.list_active_promotions():
-            self.promotion_combo.addItem(f"{name} ({rate}%)", code)
-            self.promotions[code] = as_decimal(rate)
+            code = str(code or "").strip()
+            if not code:
+                continue
+            self.promotions[code] = promotion_rate(code, rate)
+            self.promotion_combo.addItem(f"{code} – {name} ({rate}%)", code)
 
     def search_products(self, *_):
         products = self.service.list_available_products()
@@ -347,59 +367,60 @@ class CreateInvoiceDialog(QDialog):
     def _calculate_totals(self):
         """Tính tiền từ đơn giá đã bao gồm VAT, không cộng VAT lần nữa."""
         subtotal = sum(
-            (
-                item["price"] * item["quantity"]
-                for item in self.cart.values()
-            ),
-            Decimal("0.00")
-        ).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
-
-        promotion_code = self.promotion_combo.currentData()
-        discount_rate = self.promotions.get(
-            promotion_code, Decimal("0")
+            checked_amount(item["price"], "Đơn giá") * item["quantity"]
+            for item in self.cart.values()
         )
-        discount = (
-            subtotal * discount_rate / Decimal("100")
-        ).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
-        total = (subtotal - discount).quantize(
-            MONEY_QUANT, rounding=ROUND_HALF_UP
-        )
-        return subtotal, discount, total
+        code = self.promotion_combo.currentData()
+        return invoice_totals(subtotal, promotion_rate(code, self.promotions.get(code)))
 
     def update_totals(self, *_):
-        """Hiển thị lại tổng tiền và số tiền khách cần thanh toán."""
-        subtotal, discount, total = self._calculate_totals()
+        self.save_button.setEnabled(False)
+        self.cash_preview.clear()
+        self.balance_title.setText("Tiền thừa:")
+        self.change_label.setText("—")
+        try:
+            subtotal, discount, total = self._calculate_totals()
+        except ValueError as error:
+            for label in (self.subtotal_label, self.discount_label, self.total_label):
+                label.setText("—")
+            self.change_label.setText(str(error))
+            return
         self.subtotal_label.setText(money(subtotal))
         self.discount_label.setText(money(discount))
         self.total_label.setText(money(total))
-
+        if not self.cart:
+            return
         try:
-            cash_text = (
-                self.cash_input.text().strip()
-                .replace(",", "").replace(" ", "")
-            )
-            cash = Decimal(cash_text) if cash_text else Decimal("0")
-            change = cash - total
-        except InvalidOperation:
-            change = Decimal("0") - total
-
-        self.change_label.setText(
-            money(max(change, Decimal("0")))
-        )
+            cash = self._parse_cash(self.cash_input.text())
+        except ValueError as error:
+            self.balance_title.setText("Thanh toán:")
+            self.change_label.setText(str(error))
+            return
+        self.cash_preview.setText(money(cash))
+        if cash < total:
+            self.balance_title.setText("Còn thiếu:")
+            self.change_label.setText(money(total - cash))
+            return
+        self.change_label.setText(money(payment_change(cash, total)))
+        self.save_button.setEnabled(self.saved_invoice_code is None)
 
     @staticmethod
     def _parse_cash(text):
-        """Chuyển chuỗi tiền khách nhập thành giá trị số hợp lệ."""
-        normalized = text.strip().replace(",", "").replace(" ", "")
-        if not normalized:
+        """Dấu phân nhóm phải ngăn đúng ba chữ số, phần lẻ tối đa hai số."""
+        text = text.strip()
+        if not text:
             raise ValueError("Vui lòng nhập số tiền khách đưa.")
-        try:
-            value = Decimal(normalized)
-        except InvalidOperation:
-            raise ValueError("Tiền khách đưa phải là số hợp lệ.")
-        if not value.is_finite() or value < 0:
-            raise ValueError("Tiền khách đưa không hợp lệ.")
-        return value.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+        if re.fullmatch(r"[0-9]+(?:[.,][0-9]{1,2})?", text):
+            normalized = text.replace(",", ".")
+        elif re.fullmatch(r"[1-9][0-9]{0,2}(?:\.[0-9]{3})+(?:,[0-9]{1,2})?", text):
+            normalized = text.replace(".", "").replace(",", ".")
+        elif re.fullmatch(r"[1-9][0-9]{0,2}(?:,[0-9]{3})+(?:\.[0-9]{1,2})?", text):
+            normalized = text.replace(",", "")
+        elif re.fullmatch(r"[1-9][0-9]{0,2}(?: [0-9]{3})+(?:[.,][0-9]{1,2})?", text):
+            normalized = text.replace(" ", "").replace(",", ".")
+        else:
+            raise ValueError("Sai định dạng. Ví dụ 100.000,50")
+        return checked_amount(normalized, "Tiền khách đưa")
 
     @staticmethod
     def _assert_cart_prices_unchanged(cursor, cart, promotion_code, expected_discount_rate):
@@ -412,12 +433,16 @@ class CreateInvoiceDialog(QDialog):
         return HoaDonRepository.assert_active_shift(cursor, employee, shift)
 
     def save_invoice(self):
+        if self.saved_invoice_code is not None:
+            return
         if not self.cart:
             QMessageBox.warning(self, "Thông báo", "Hóa đơn chưa có sản phẩm.")
             return
         try:
             cash = self._parse_cash(self.cash_input.text())
             promotion_code = self.promotion_combo.currentData()
+            _, discount, total = self._calculate_totals()
+            change = payment_change(cash, total)
             payload = {
                 "employee": self.employee,
                 "active_shift": self.active_shift,
@@ -429,14 +454,27 @@ class CreateInvoiceDialog(QDialog):
             invoice_code = self.service.create_invoice(
                 payload, is_admin=self.is_admin
             )
-            _, _, total = self._calculate_totals()
             self.saved_invoice_code = invoice_code
             QMessageBox.information(
                 self, "Thành công",
                 f"Đã tạo hóa đơn {invoice_code}.\n"
-                f"Tiền thừa: {money(cash - total)}"
+                f"Giảm giá: {money(discount)}\n"
+                f"Khách cần trả: {money(total)}\n"
+                f"Tiền khách đưa: {money(cash)}\n"
+                f"Tiền thừa: {money(change)}"
             )
             self.accept()
+        except PromotionChangedError:
+            self.cash_input.clear()
+            try:
+                self._load_promotions()
+            except Exception as error:
+                QMessageBox.critical(self, "Không tải được khuyến mãi", str(error))
+                return
+            QMessageBox.warning(
+                self, "Khuyến mãi đã thay đổi",
+                "Hóa đơn chưa lưu. Hãy chọn lại khuyến mãi và kiểm tra tiền khách đưa."
+            )
         except (ValueError, PermissionError) as error:
             QMessageBox.warning(self, "Thông tin chưa hợp lệ", str(error))
         except Exception as error:

@@ -2,10 +2,10 @@
 
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
-from core.hoa_don.repository import HoaDonRepository
-
-
-MONEY_QUANT = Decimal("0.01")
+from core.hoa_don.repository import (
+    HoaDonRepository, MONEY_QUANT, checked_amount, invoice_totals,
+    payment_change, promotion_rate,
+)
 
 
 class HoaDonService:
@@ -66,20 +66,21 @@ class HoaDonService:
             if not code:
                 raise ValueError("Có sản phẩm không có mã hợp lệ.")
             item = dict(source or {})
-            try:
-                quantity = int(item.get("quantity"))
-            except (TypeError, ValueError):
-                raise ValueError(f"Số lượng của sản phẩm {code} không hợp lệ.")
-            if quantity <= 0:
-                raise ValueError(f"Số lượng của sản phẩm {code} phải lớn hơn 0.")
-            price = self._decimal(item.get("price"), f"Đơn giá {code}", allow_zero=False)
+            if code in cart:
+                raise ValueError(f"Mã sản phẩm {code} bị trùng.")
+            quantity = self._decimal(item.get("quantity"), f"Số lượng {code}", False)
+            if quantity != quantity.to_integral_value() or quantity > 2147483647:
+                raise ValueError(f"Số lượng của sản phẩm {code} phải là số nguyên hợp lệ.")
+            quantity = int(quantity)
+            price = checked_amount(item.get("price"), f"Đơn giá {code}")
+            if price <= 0:
+                raise ValueError(f"Đơn giá {code} phải lớn hơn 0.")
             vat = self._decimal(item.get("vat"), f"VAT {code}")
             if vat > 100:
                 raise ValueError(f"VAT của sản phẩm {code} không được vượt quá 100%.")
             stock = item.get("stock")
             if stock is not None and quantity > int(stock):
                 raise ValueError(f"Sản phẩm {code} không đủ tồn kho.")
-            price = price.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
             vat = vat.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
             subtotal += price * quantity
             cart[code] = {
@@ -87,24 +88,10 @@ class HoaDonService:
             }
 
         promotion_code = str(data.get("promotion_code") or "").strip() or None
-        discount_rate = self._decimal(data.get("discount_rate", 0), "Tỷ lệ giảm")
-        if discount_rate > 100:
-            raise ValueError("Tỷ lệ giảm không được vượt quá 100%.")
-        if not promotion_code and discount_rate != 0:
-            raise ValueError("Không thể áp dụng giảm giá khi chưa chọn khuyến mãi.")
-        discount_rate = discount_rate.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
-        subtotal = subtotal.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
-        discount = (subtotal * discount_rate / Decimal("100")).quantize(
-            MONEY_QUANT, rounding=ROUND_HALF_UP
-        )
-        total = (subtotal - discount).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
-        cash = self._decimal(data.get("cash"), "Tiền khách đưa").quantize(
-            MONEY_QUANT, rounding=ROUND_HALF_UP
-        )
-        if cash < total:
-            raise ValueError(
-                f"Khách cần trả {total} nhưng mới đưa {cash}; chưa đủ tiền thanh toán."
-            )
+        discount_rate = promotion_rate(promotion_code, data.get("discount_rate"))
+        subtotal, discount, total = invoice_totals(subtotal, discount_rate)
+        cash = checked_amount(data.get("cash"), "Tiền khách đưa")
+        change = payment_change(cash, total)
         payload = {
             "employee": employee,
             "active_shift": dict(shift) if shift else None,
@@ -115,6 +102,6 @@ class HoaDonService:
             "subtotal": subtotal,
             "discount": discount,
             "total": total,
-            "change": (cash - total).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP),
+            "change": change,
         }
         return self.repository.create_invoice(payload, is_admin=is_admin)
