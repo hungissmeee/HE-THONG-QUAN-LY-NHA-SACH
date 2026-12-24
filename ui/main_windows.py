@@ -19,6 +19,7 @@ from ui.nha_cung_cap import SupplierWindow
 from ui.danh_muc import CatalogPage
 from ui.permissions import allowed_pages_for_user
 from ui.phieu_nhap import ImportWindow
+from ui.doi_tra import ReturnWindow
 from ui.khuyen_mai import PromotionWindow
 
 class MainWindow(SidebarNavigationMixin, QMainWindow):
@@ -71,7 +72,7 @@ class MainWindow(SidebarNavigationMixin, QMainWindow):
             {
                 "key": "sales",
                 "title": "BÁN HÀNG",
-                "pages": ["invoices", "promotions"],
+                "pages": ["invoices", "returns", "promotions"],
                 "expanded": True,
             },
             {
@@ -276,6 +277,9 @@ class MainWindow(SidebarNavigationMixin, QMainWindow):
         )
         add_allowed_page(
             "shifts", "Ca làm việc", lambda: ShiftWindow(self.db)
+        )
+        add_allowed_page(
+            "returns", "Đổi trả", lambda: ReturnWindow(self.db)
         )
         # Ghép giao diện
         main_layout.addWidget(sidebar)
