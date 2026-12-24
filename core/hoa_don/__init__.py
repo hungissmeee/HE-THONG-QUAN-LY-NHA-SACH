@@ -1,5 +1,5 @@
-"""Hoa Don feature module."""
-from .repository import HoaDonRepository
-from .service import HoaDonService
+"""Doi Tra feature module."""
+from .repository import ReturnRepository
+from .service import ReturnService
 
-__all__ = ["HoaDonRepository", "HoaDonService"]
+__all__ = ["ReturnRepository", "ReturnService"]
