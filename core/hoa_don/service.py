@@ -105,3 +105,9 @@ class HoaDonService:
             "change": change,
         }
         return self.repository.create_invoice(payload, is_admin=is_admin)
+
+    def cancel_invoice(self, invoice_code, username, role, is_admin=False):
+        code = str(invoice_code or "").strip()
+        if not code:
+            raise ValueError("Mã hóa đơn không hợp lệ.")
+        return self.repository.cancel_invoice(code, username, role, is_admin)

@@ -434,3 +434,79 @@ class HoaDonRepository:
             raise
         finally:
             cursor.close()
+
+    def cancel_invoice(self, invoice_code, username, role, is_admin=False):
+        """Hủy hóa đơn, từ chối nếu đã đổi trả và hoàn kho nguyên tử."""
+        conn = self._connection()
+        cursor = conn.cursor()
+        try:
+            # Không tin role/is_admin do UI truyền lên; xác thực principal SQL thực.
+            cursor.execute("""
+                SELECT CASE
+                    WHEN USER_NAME() = N'admin' THEN 1
+                    WHEN IS_ROLEMEMBER(N'rl_QuanLy') = 1
+                     AND EXISTS (
+                         SELECT 1 FROM dbo.NHAN_VIEN
+                         WHERE MANV = USER_NAME()
+                           AND MANV = ? AND VAITRO = N'Quản lý'
+                     )
+                    THEN 1 ELSE 0
+                END
+            """, str(username or "").strip())
+            permission = cursor.fetchone()
+            if permission is None or int(permission[0] or 0) != 1:
+                raise PermissionError("Chỉ Quản lý/Admin được hủy hóa đơn.")
+
+            cursor.execute("""
+                SELECT TRANGTHAI
+                FROM dbo.HOA_DON WITH (UPDLOCK, HOLDLOCK)
+                WHERE MAHD = ?
+            """, invoice_code)
+            invoice = cursor.fetchone()
+            if invoice is None:
+                raise LookupError("Không tìm thấy hóa đơn cần hủy.")
+            if invoice[0] is None or int(invoice[0]) != 1:
+                raise ValueError("Hóa đơn đã bị hủy hoặc không còn ở trạng thái có hiệu lực.")
+
+            cursor.execute("""
+                SELECT TOP (1) MAHD
+                FROM dbo.PHIEU_DOI_TRA WITH (UPDLOCK, HOLDLOCK)
+                WHERE MAHD = ?
+            """, invoice_code)
+            self.assert_no_return_vouchers(cursor.fetchone() is not None)
+
+            cursor.execute("""
+                SELECT MASP, SUM(ISNULL(SOLUONG, 0))
+                FROM dbo.CHI_TIET_HOA_DON WITH (UPDLOCK, HOLDLOCK)
+                WHERE MAHD = ?
+                GROUP BY MASP
+            """, invoice_code)
+            items = cursor.fetchall()
+            if not items:
+                raise ValueError("Hóa đơn không có chi tiết sản phẩm nên không thể hoàn kho.")
+
+            for item in items:
+                product_code = str(item[0])
+                quantity = int(item[1] or 0)
+                if quantity <= 0:
+                    raise ValueError(f"Số lượng hoàn kho không hợp lệ cho sản phẩm {product_code}.")
+                # Hủy hóa đơn có thể hoàn hàng về sản phẩm đã xóa mềm.
+                # Khôi phục trạng thái hoạt động và cộng tồn trong cùng transaction.
+                if not restore_and_activate_product(cursor, product_code, quantity):
+                    raise LookupError(
+                        f"Không tìm thấy sản phẩm {product_code}; thao tác hủy đã được hoàn tác."
+                    )
+
+            cursor.execute("""
+                UPDATE dbo.HOA_DON SET TRANGTHAI = 0
+                WHERE MAHD = ? AND TRANGTHAI = 1
+            """, invoice_code)
+            if cursor.rowcount != 1:
+                raise RuntimeError("Không thể cập nhật trạng thái hóa đơn.")
+            conn.commit()
+            return True
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            cursor.close()
