@@ -7,6 +7,8 @@ from PySide6.QtWidgets import (
 
 from PySide6.QtCore import Qt
 
+from core.password_policy import MIN_PASSWORD_LENGTH, validate_new_password
+
 
 class ChangePasswordDialog(QDialog):
 
@@ -17,7 +19,7 @@ class ChangePasswordDialog(QDialog):
         self.db = db
 
         self.setWindowTitle("Đổi mật khẩu")
-        self.setFixedSize(350, 280)
+        self.setMinimumWidth(350)
         self.setWindowModality(Qt.WindowModality.WindowModal)
 
         # Tiêu đề
@@ -33,6 +35,10 @@ class ChangePasswordDialog(QDialog):
         self.new_password = QLineEdit()
         self.new_password.setPlaceholderText("Mật khẩu mới")
         self.new_password.setEchoMode(QLineEdit.EchoMode.Password)
+        password_hint = QLabel(
+            f"Ít nhất {MIN_PASSWORD_LENGTH} ký tự và 1 ký tự đặc biệt (như @, #, !)."
+        )
+        password_hint.setWordWrap(True)
 
         # Xác nhận mật khẩu
         self.confirm_password = QLineEdit()
@@ -56,6 +62,7 @@ class ChangePasswordDialog(QDialog):
         layout.addSpacing(10)
         layout.addWidget(self.old_password)
         layout.addWidget(self.new_password)
+        layout.addWidget(password_hint)
         layout.addWidget(self.confirm_password)
         layout.addSpacing(10)
         layout.addWidget(self.change_button)
@@ -93,6 +100,14 @@ class ChangePasswordDialog(QDialog):
                 "Thông báo",
                 "Mật khẩu mới phải khác mật khẩu hiện tại!"
             )
+            return
+
+        try:
+            validate_new_password(new_password)
+        except ValueError as error:
+            QMessageBox.warning(self, "Mật khẩu chưa hợp lệ", str(error))
+            self.new_password.setFocus()
+            self.new_password.selectAll()
             return
 
         try:
