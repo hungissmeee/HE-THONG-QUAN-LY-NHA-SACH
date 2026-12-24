@@ -1,65 +1,11 @@
-"""Repository SQL và transaction cho nghiệp vụ hóa đơn bán hàng."""
+"""Repository SQL/transaction cho nghiệp vụ đổi trả."""
 
-import re
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
+from decimal import Decimal
 
-from core.sql_support import (
-    assert_employee_identity, resolve_connection, restore_and_activate_product,
-)
+from core.sql_support import resolve_connection, restore_and_activate_product
 
-
-MONEY_QUANT = Decimal("0.01")
-
-
-def checked_amount(value, field):
-    """Không tự làm tròn tiền nhập hoặc tỷ lệ do người dùng cung cấp."""
-    if isinstance(value, str) and not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", value.strip()):
-        raise ValueError(f"{field} sai định dạng.")
-    try:
-        amount = Decimal(str(value))
-        if amount.is_finite() and amount >= 0 and amount == amount.quantize(MONEY_QUANT):
-            return amount.quantize(MONEY_QUANT) if amount else Decimal("0.00")
-    except InvalidOperation:
-        pass
-    raise ValueError(f"{field} phải là số không âm, tối đa 2 chữ số thập phân.")
-
-
-def promotion_rate(code, value):
-    if not str(code or "").strip():
-        if value is None or checked_amount(value, "Tỷ lệ giảm") == 0:
-            return Decimal("0.00")
-        raise ValueError("Chưa chọn mã khuyến mãi.")
-    rate = checked_amount(value, "Tỷ lệ giảm")
-    if not 0 < rate <= 100:
-        raise ValueError("Tỷ lệ giảm phải lớn hơn 0 và không quá 100%.")
-    return rate
-
-
-def invoice_totals(subtotal, rate):
-    """Đơn giá đã gồm VAT. Chỉ làm tròn khoản giảm trên toàn hóa đơn."""
-    subtotal = checked_amount(subtotal, "Tiền hàng")
-    rate = checked_amount(rate, "Tỷ lệ giảm")
-    if rate > 100:
-        raise ValueError("Tỷ lệ giảm vượt quá 100%.")
-    with localcontext() as ctx:
-        ctx.prec += 6
-        discount = (subtotal * rate / 100).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
-    return subtotal, discount, subtotal - discount
-
-
-def payment_change(cash, total):
-    cash = checked_amount(cash, "Tiền khách đưa")
-    if cash < total:
-        raise ValueError(f"Khách còn thiếu {total - cash}.")
-    return cash - total
-
-
-class PromotionChangedError(RuntimeError):
-    pass
-
-
-class HoaDonRepository:
-    """Truy vấn, xác thực và ghi nhận hóa đơn; độc lập với PySide6."""
+class ReturnRepository:
+    """Đọc/ghi phiếu đổi trả và đảo kho trong transaction."""
 
     def __init__(self, connection_source):
         self.connection_source = connection_source
@@ -67,54 +13,27 @@ class HoaDonRepository:
     def _connection(self):
         return resolve_connection(self.connection_source)
 
-    def get_employee_and_active_shift(self, username, is_admin=False):
-        """Lấy hồ sơ nhân viên và ca hiện tại; Admin được phép không có hồ sơ/ca."""
-        conn = self._connection()
-        cursor = conn.cursor()
-        try:
-            if is_admin:
-                cursor.execute("""
-                    SELECT MANV, TENNV, VAITRO
-                    FROM dbo.NHAN_VIEN WHERE MANV = ?
-                """, username)
-                row = cursor.fetchone()
-                return {
-                    "employee": {
-                        "manv": row[0] if row else None,
-                        "tennv": (row[1] or row[0]) if row else "Admin",
-                        "vaitro": row[2] if row else "Quản trị hệ thống",
-                    },
-                    "active_shift": None,
-                }
-
-            cursor.execute("""
-                SELECT TOP 1
-                    NV.MANV, NV.TENNV, NV.VAITRO,
-                    C.MACA, C.SOCA, C.NGAYLAM, C.TGMO, C.TGDONG
-                FROM dbo.NHAN_VIEN NV
-                INNER JOIN dbo.LAMCA L ON L.MANV = NV.MANV
-                INNER JOIN dbo.CA_LAM_VIEC C ON C.MACA = L.MACA
-                WHERE NV.MANV = ?
-                  AND CAST(C.NGAYLAM AS date) = CAST(SYSDATETIME() AS date)
-                  AND CAST(SYSDATETIME() AS time) >= C.TGMO
-                  AND CAST(SYSDATETIME() AS time) < C.TGDONG
-                  AND C.TMCUOICA IS NULL
-                ORDER BY C.SOCA
-            """, username)
-            row = cursor.fetchone()
-            if row is None:
-                raise PermissionError(
-                    "Bạn chưa đăng ký ca đang diễn ra. Chỉ nhân viên thuộc ca hiện tại mới được lập hóa đơn."
-                )
-            return {
-                "employee": {"manv": row[0], "tennv": row[1], "vaitro": row[2]},
-                "active_shift": {
-                    "maca": row[3], "soca": row[4], "ngaylam": row[5],
-                    "tgmo": row[6], "tgdong": row[7],
-                },
-            }
-        finally:
-            cursor.close()
+    @staticmethod
+    def ensure_manager(cursor, username, is_admin=False):
+        """Xác nhận quyền từ SQL role và hồ sơ nhân viên; Admin được miễn hồ sơ."""
+        cursor.execute("""
+            SELECT CASE
+                WHEN USER_NAME() = N'admin' THEN 1
+                WHEN IS_ROLEMEMBER(N'rl_QuanLy') = 1
+                 AND EXISTS (
+                     SELECT 1 FROM dbo.NHAN_VIEN
+                     WHERE MANV = USER_NAME()
+                       AND MANV = ? AND VAITRO = N'Quản lý'
+                 )
+                THEN 1 ELSE 0
+            END
+        """, str(username or "").strip())
+        row = cursor.fetchone()
+        if row is None or int(row[0] or 0) != 1:
+            raise PermissionError(
+                "Chỉ tài khoản Quản lý/Admin được xử lý đổi trả."
+            )
+        return "admin" if str(username or "").strip().casefold() == "admin" else str(username or "").strip()
 
     def get_employee_role(self, username):
         if str(username or "").strip().casefold() == "admin":
@@ -131,59 +50,25 @@ class HoaDonRepository:
         finally:
             cursor.close()
 
-    def list_active_promotions(self):
-        conn = self._connection()
-        cursor = conn.cursor()
-        try:
-            cursor.execute("""
-                SELECT MAKM, TENKM, TYLEGIAM
-                FROM dbo.CHUONG_TRINH_KM
-                WHERE NGAYBD <= SYSDATETIME()
-                  AND NGAYKT >= SYSDATETIME()
-                  AND TYLEGIAM > 0 AND TYLEGIAM <= 100
-                  AND TYLEGIAM = ROUND(TYLEGIAM, 2)
-                  AND ISNULL(IS_DELETED, 0) = 0
-                ORDER BY TENKM
-            """)
-            return [tuple(row) for row in cursor.fetchall()]
-        finally:
-            cursor.close()
 
-    def list_available_products(self):
-        conn = self._connection()
-        cursor = conn.cursor()
-        try:
-            cursor.execute("""
-                SELECT SP.MASP, SP.TENSP, SP.DVT, SP.GIABAN,
-                       SP.SLTON, SP.VAT, SP.BARCODE, S.ISBN
-                FROM dbo.SAN_PHAM SP
-                LEFT JOIN dbo.SACH S ON S.MASP = SP.MASP
-                WHERE ISNULL(SP.IS_DELETED, 0) = 0
-                  AND ISNULL(SP.SLTON, 0) > 0
-                ORDER BY SP.TENSP, SP.MASP
-            """)
-            keys = ("masp", "tensp", "dvt", "price", "stock", "vat", "barcode", "isbn")
-            return [dict(zip(keys, row)) for row in cursor.fetchall()]
-        finally:
-            cursor.close()
-
-    def list_invoices(self, start_date, end_date, keyword=""):
+    def list_returns(self, start_date, end_date, keyword=""):
         conn = self._connection()
         cursor = conn.cursor()
         try:
             sql = """
                 SELECT
-                    HD.MAHD, HD.NGAYLAP, HD.MANV, NV.TENNV,
-                    HD.MACA, C.SOCA, HD.TIENKHACHDUA,
-                    COALESCE(SUM(CT.DONGIA * CT.SOLUONG), 0),
-                    HD.TRANGTHAI, HD.MAKM, KM.TYLEGIAM
-                FROM dbo.HOA_DON HD
-                LEFT JOIN dbo.NHAN_VIEN NV ON NV.MANV = HD.MANV
-                LEFT JOIN dbo.CA_LAM_VIEC C ON C.MACA = HD.MACA
-                LEFT JOIN dbo.CHI_TIET_HOA_DON CT ON CT.MAHD = HD.MAHD
-                LEFT JOIN dbo.CHUONG_TRINH_KM KM ON KM.MAKM = HD.MAKM
-                WHERE HD.NGAYLAP >= ?
-                  AND HD.NGAYLAP < DATEADD(DAY, 1, CAST(? AS date))
+                    PDT.MAPDT, PDT.NGAY_DOI_TRA, COALESCE(PDT.MAHD, ''),
+                    COALESCE(NV.TENNV, PDT.MANV, ''), COALESCE(PDT.LY_DO, ''),
+                    COALESCE(CT.TONG_SOLUONG, 0), COALESCE(PDT.TONG_TIEN_HOAN, 0)
+                FROM dbo.PHIEU_DOI_TRA PDT
+                LEFT JOIN dbo.NHAN_VIEN NV ON NV.MANV = PDT.MANV
+                OUTER APPLY (
+                    SELECT SUM(COALESCE(CTDT.SOLUONG, 0)) AS TONG_SOLUONG
+                    FROM dbo.CHI_TIET_DOI_TRA CTDT
+                    WHERE CTDT.MAPDT = PDT.MAPDT
+                ) CT
+                WHERE PDT.NGAY_DOI_TRA >= CONVERT(date, ?)
+                  AND PDT.NGAY_DOI_TRA < DATEADD(day, 1, CONVERT(date, ?))
             """
             params = [start_date, end_date]
             keyword = str(keyword or "").strip()
@@ -191,246 +76,15 @@ class HoaDonRepository:
                 like = f"%{keyword}%"
                 sql += """
                     AND (
-                        HD.MAHD LIKE ? OR HD.MANV LIKE ? OR NV.TENNV LIKE ?
-                        OR CONVERT(NVARCHAR(20), HD.MACA) LIKE ?
-                        OR CONVERT(NVARCHAR(20), C.SOCA) LIKE ?
-                        OR KM.MAKM LIKE ? OR KM.TENKM LIKE ?
-                        OR EXISTS (
-                            SELECT 1
-                            FROM dbo.CHI_TIET_HOA_DON CT_SEARCH
-                            INNER JOIN dbo.SAN_PHAM SP_SEARCH
-                                ON SP_SEARCH.MASP = CT_SEARCH.MASP
-                            WHERE CT_SEARCH.MAHD = HD.MAHD
-                              AND (CT_SEARCH.MASP LIKE ? OR SP_SEARCH.TENSP LIKE ?)
-                        )
+                        PDT.MAPDT LIKE ? OR PDT.MAHD LIKE ?
+                        OR PDT.MANV LIKE ? OR NV.TENNV LIKE ?
+                        OR PDT.LY_DO LIKE ?
                     )
                 """
-                params.extend([like] * 9)
-            sql += """
-                GROUP BY HD.MAHD, HD.NGAYLAP, HD.MANV, NV.TENNV,
-                         HD.MACA, C.SOCA, HD.TIENKHACHDUA, HD.TRANGTHAI,
-                         HD.MAKM, KM.TYLEGIAM
-                ORDER BY HD.NGAYLAP DESC, HD.MAHD DESC
-            """
+                params.extend([like] * 5)
+            sql += " ORDER BY PDT.NGAY_DOI_TRA DESC, PDT.MAPDT DESC"
             cursor.execute(sql, *params)
-            rows = []
-            for row in cursor.fetchall():
-                try:
-                    rate = promotion_rate(row[9], row[10])
-                    total = invoice_totals(row[7], rate)[2]
-                except ValueError:
-                    # Thiếu dữ liệu KM cũ: không tự tính lại theo giá đầy đủ.
-                    total = None
-                rows.append(tuple(row[:7]) + (total, row[8]))
-            return rows
+            return [tuple(row) for row in cursor.fetchall()]
         finally:
             cursor.close()
 
-    def get_invoice_detail(self, invoice_code):
-        conn = self._connection()
-        cursor = conn.cursor()
-        try:
-            cursor.execute("""
-                SELECT
-                    HD.MAHD, HD.NGAYLAP, HD.TIENKHACHDUA,
-                    HD.TRANGTHAI, HD.MANV, NV.TENNV, NV.VAITRO,
-                    HD.MACA, C.SOCA, C.NGAYLAM, C.TGMO, C.TGDONG,
-                    HD.MAKM, KM.TENKM, KM.TYLEGIAM
-                FROM dbo.HOA_DON HD
-                LEFT JOIN dbo.NHAN_VIEN NV ON NV.MANV = HD.MANV
-                LEFT JOIN dbo.CA_LAM_VIEC C ON C.MACA = HD.MACA
-                LEFT JOIN dbo.CHUONG_TRINH_KM KM ON KM.MAKM = HD.MAKM
-                WHERE HD.MAHD = ?
-            """, invoice_code)
-            row = cursor.fetchone()
-            if row is None:
-                raise LookupError("Không tìm thấy hóa đơn.")
-            header = dict(zip(
-                ("mahd", "ngaylap", "cash", "status", "manv", "tennv", "vaitro",
-                 "maca", "soca", "ngaylam", "tgmo", "tgdong", "makm", "tenkm",
-                 "discount_rate"),
-                row,
-            ))
-            cursor.execute("""
-                SELECT CT.MASP, SP.TENSP, SP.DVT,
-                       CT.DONGIA, CT.SOLUONG, CT.VAT
-                FROM dbo.CHI_TIET_HOA_DON CT
-                LEFT JOIN dbo.SAN_PHAM SP ON SP.MASP = CT.MASP
-                WHERE CT.MAHD = ?
-                ORDER BY CT.MASP
-            """, invoice_code)
-            items = []
-            for item in cursor.fetchall():
-                items.append({
-                    "masp": item[0],
-                    "tensp": item[1] or "(Sản phẩm đã ngừng lưu thông)",
-                    "dvt": item[2],
-                    "price": item[3],
-                    "quantity": item[4],
-                    "vat": item[5],
-                })
-            return {"header": header, "items": items}
-        finally:
-            cursor.close()
-
-    @staticmethod
-    def assert_cart_prices_unchanged(cursor, cart, promotion_code, expected_discount_rate):
-        """Đối chiếu giá/VAT và chụp giá vốn bình quân trong lúc đang khóa sản phẩm."""
-        cost_snapshots = {}
-        for product_code, item in cart.items():
-            cursor.execute("""
-                SELECT GIABAN, VAT, GIANHAP
-                FROM dbo.SAN_PHAM WITH (UPDLOCK, HOLDLOCK)
-                WHERE MASP = ? AND ISNULL(IS_DELETED, 0) = 0
-            """, product_code)
-            current = cursor.fetchone()
-            if current is None:
-                raise RuntimeError(
-                    f"Sản phẩm {product_code} đã bị xóa hoặc ngừng kinh doanh."
-                )
-            if (
-                Decimal(str(current[0])) != Decimal(str(item["price"]))
-                or Decimal(str(current[1])) != Decimal(str(item["vat"]))
-            ):
-                raise RuntimeError(
-                    f"Giá bán hoặc VAT của sản phẩm {product_code} đã thay đổi trong lúc lập hóa đơn."
-                )
-
-            cost = Decimal(str(current[2] or 0))
-            if not cost.is_finite() or cost < 0:
-                raise RuntimeError(
-                    f"Giá vốn bình quân của sản phẩm {product_code} không hợp lệ."
-                )
-            cost_snapshots[product_code] = cost
-
-        if promotion_code:
-            cursor.execute("""
-                SELECT TYLEGIAM
-                FROM dbo.CHUONG_TRINH_KM WITH (UPDLOCK, HOLDLOCK)
-                WHERE MAKM = ?
-                  AND NGAYBD <= SYSDATETIME()
-                  AND NGAYKT >= SYSDATETIME()
-                  AND TYLEGIAM > 0 AND TYLEGIAM <= 100
-                  AND TYLEGIAM = ROUND(TYLEGIAM, 2)
-                  AND ISNULL(IS_DELETED, 0) = 0
-            """, promotion_code)
-            promotion = cursor.fetchone()
-            if (
-                promotion is None
-                or Decimal(str(promotion[0])) != Decimal(str(expected_discount_rate))
-            ):
-                raise PromotionChangedError(
-                    "Chương trình khuyến mãi đã hết hạn hoặc thay đổi tỷ lệ giảm. Hãy tải lại biểu mẫu trước khi thanh toán."
-                )
-        return cost_snapshots
-
-    @staticmethod
-    def assert_active_shift(cursor, employee, shift):
-        """Kiểm tra lại ca từ SQL Server bên trong transaction."""
-        employee_code = (employee or {}).get("manv")
-        shift_code = (shift or {}).get("maca")
-        if not employee_code or shift_code is None:
-            raise RuntimeError("Không xác định được nhân viên hoặc ca làm việc hiện tại.")
-        cursor.execute("""
-            SELECT TOP (1) C.MACA
-            FROM dbo.NHAN_VIEN NV WITH (UPDLOCK, HOLDLOCK)
-            INNER JOIN dbo.LAMCA L WITH (UPDLOCK, HOLDLOCK) ON L.MANV = NV.MANV
-            INNER JOIN dbo.CA_LAM_VIEC C WITH (UPDLOCK, HOLDLOCK) ON C.MACA = L.MACA
-            WHERE NV.MANV = ? AND C.MACA = ?
-              AND CAST(C.NGAYLAM AS date) = CAST(SYSDATETIME() AS date)
-              AND CAST(SYSDATETIME() AS time) >= C.TGMO
-              AND CAST(SYSDATETIME() AS time) < C.TGDONG
-              AND C.TMCUOICA IS NULL
-        """, employee_code, shift_code)
-        if cursor.fetchone() is None:
-            raise RuntimeError(
-                "Ca làm việc của bạn đã kết thúc, đã được chốt hoặc không còn đăng ký hiệu lực. Hóa đơn chưa được lưu."
-            )
-
-    @staticmethod
-    def assert_no_return_vouchers(has_return_vouchers):
-        if has_return_vouchers:
-            raise RuntimeError(
-                "Không thể hủy hóa đơn đã phát sinh phiếu đổi trả. Hãy xử lý chứng từ đổi trả trước."
-            )
-
-    @staticmethod
-    def _next_invoice_code(cursor):
-        cursor.execute("""
-            SELECT COALESCE(
-                MAX(TRY_CONVERT(BIGINT, SUBSTRING(MAHD, 3, 18))), 0
-            )
-            FROM dbo.HOA_DON WITH (TABLOCKX, HOLDLOCK)
-            WHERE UPPER(LEFT(MAHD, 2)) = 'HD'
-              AND TRY_CONVERT(BIGINT, SUBSTRING(MAHD, 3, 18)) IS NOT NULL
-        """)
-        code = f"HD{int(cursor.fetchone()[0] or 0) + 1:06d}"
-        if len(code) > 20:
-            raise ValueError("Đã vượt giới hạn độ dài mã hóa đơn.")
-        return code
-
-    def create_invoice(self, payload, is_admin=False):
-        """Ghi hóa đơn/chi tiết và trừ tồn kho trong một transaction."""
-        conn = self._connection()
-        cursor = conn.cursor()
-        try:
-            employee = payload["employee"]
-            shift = payload.get("active_shift")
-            authenticated_admin = assert_employee_identity(
-                cursor, employee.get("manv")
-            )
-            if not authenticated_admin:
-                self.assert_active_shift(cursor, employee, shift)
-
-            cost_snapshots = self.assert_cart_prices_unchanged(
-                cursor,
-                payload["cart"],
-                payload.get("promotion_code"),
-                payload["discount_rate"],
-            )
-
-            rate = promotion_rate(payload.get("promotion_code"), payload["discount_rate"])
-            subtotal = sum(
-                item["price"] * item["quantity"] for item in payload["cart"].values()
-            )
-            totals = invoice_totals(subtotal, rate)
-            change = payment_change(payload["cash"], totals[2])
-            for key, expected in zip(("subtotal", "discount", "total", "change"), (*totals, change)):
-                if key in payload and payload[key] != expected:
-                    raise ValueError("Số tiền thanh toán đã thay đổi. Vui lòng kiểm tra lại.")
-
-            invoice_code = self._next_invoice_code(cursor)
-            cursor.execute("""
-                INSERT INTO dbo.HOA_DON
-                    (MAHD, NGAYLAP, TIENKHACHDUA, TRANGTHAI, MANV, MAKM, MACA)
-                VALUES (?, SYSDATETIME(), ?, 1, ?, ?, ?)
-            """, invoice_code, payload["cash"], employee.get("manv"),
-                 payload.get("promotion_code"),
-                 shift["maca"] if shift else None)
-
-            for product_code, item in payload["cart"].items():
-                cursor.execute("""
-                    UPDATE dbo.SAN_PHAM
-                    SET SLTON = SLTON - ?
-                    WHERE MASP = ?
-                      AND ISNULL(IS_DELETED, 0) = 0
-                      AND ISNULL(SLTON, 0) >= ?
-                """, item["quantity"], product_code, item["quantity"])
-                if cursor.rowcount != 1:
-                    raise RuntimeError(
-                        f"Sản phẩm {product_code} không còn đủ tồn kho. Hóa đơn chưa được lưu."
-                    )
-                cursor.execute("""
-                    INSERT INTO dbo.CHI_TIET_HOA_DON
-                        (MAHD, MASP, DONGIA, SOLUONG, VAT, GIAVON)
-                    VALUES (?, ?, ?, ?, ?, ?)
-                """, invoice_code, product_code, item["price"],
-                     item["quantity"], item["vat"], cost_snapshots[product_code])
-
-            conn.commit()
-            return invoice_code
-        except Exception:
-            conn.rollback()
-            raise
-        finally:
-            cursor.close()
