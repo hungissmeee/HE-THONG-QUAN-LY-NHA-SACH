@@ -1,7 +1,5 @@
-"""Các màn hình lập, xem và quản lý hóa đơn."""
+"""Các màn hình lập, xem và quản lý phiếu đổi trả."""
+from .danh_sach import ReturnWindow
 
-from .tao_bieu_mau import CreateInvoiceDialog
-from .chi_tiet import InvoiceDetailDialog
-from .danh_sach import InvoiceWindow
 
-__all__ = ["CreateInvoiceDialog", "InvoiceDetailDialog", "InvoiceWindow"]
+__all__ = ["ReturnWindow"]
