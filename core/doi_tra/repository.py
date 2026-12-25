@@ -50,6 +50,93 @@ class ReturnRepository:
         finally:
             cursor.close()
 
+    def list_eligible_invoices(self):
+        """Chỉ hóa đơn có hiệu lực phát sinh trong ngày hiện tại."""
+        conn = self._connection()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                SELECT MAHD, NGAYLAP
+                FROM dbo.HOA_DON
+                WHERE ISNULL(TRANGTHAI, 0) = 1
+                  AND NGAYLAP >= CONVERT(date, SYSDATETIME())
+                  AND NGAYLAP < DATEADD(day, 1, CONVERT(date, SYSDATETIME()))
+                ORDER BY NGAYLAP DESC, MAHD DESC
+            """)
+            return [(str(row[0]), row[1]) for row in cursor.fetchall()]
+        finally:
+            cursor.close()
+
+    def get_invoice_items(self, invoice_code):
+        """Lấy dòng hàng gốc, số lượng đã xử lý và số lượng đã hoàn tiền."""
+        conn = self._connection()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                SELECT HD.NGAYLAP, ISNULL(KM.TYLEGIAM, 0)
+                FROM dbo.HOA_DON HD
+                LEFT JOIN dbo.CHUONG_TRINH_KM KM ON KM.MAKM = HD.MAKM
+                WHERE HD.MAHD = ?
+                  AND ISNULL(HD.TRANGTHAI, 0) = 1
+                  AND CAST(HD.NGAYLAP AS date) = CAST(SYSDATETIME() AS date)
+            """, invoice_code)
+            header = cursor.fetchone()
+            if header is None:
+                raise ValueError("Hóa đơn không còn đủ điều kiện đổi trả.")
+
+            discount_rate = Decimal(str(header[1] or 0))
+            cursor.execute("""
+                SELECT
+                    CT.MASP,
+                    COALESCE(SP.TENSP, N'(Sản phẩm không còn trong danh mục)'),
+                    COALESCE(SP.DVT, N''),
+                    COALESCE(CT.SOLUONG, 0),
+                    COALESCE(R.DA_XU_LY, 0),
+                    COALESCE(R.DA_HOAN_TIEN, 0),
+                    COALESCE(CT.DONGIA, 0)
+                FROM dbo.CHI_TIET_HOA_DON CT
+                LEFT JOIN dbo.SAN_PHAM SP ON SP.MASP = CT.MASP
+                OUTER APPLY (
+                    SELECT
+                        SUM(COALESCE(CTDT.SOLUONG, 0)) AS DA_XU_LY,
+                        SUM(
+                            CASE WHEN ISNULL(CTDT.HINH_THUC_XU_LY, 0) = 0
+                                 THEN COALESCE(CTDT.SOLUONG, 0)
+                                 ELSE 0 END
+                        ) AS DA_HOAN_TIEN
+                    FROM dbo.PHIEU_DOI_TRA PDT
+                    INNER JOIN dbo.CHI_TIET_DOI_TRA CTDT
+                        ON CTDT.MAPDT = PDT.MAPDT
+                    WHERE PDT.MAHD = CT.MAHD
+                      AND CTDT.MASP = CT.MASP
+                ) R
+                WHERE CT.MAHD = ?
+                ORDER BY CT.MASP
+            """, invoice_code)
+
+            items = []
+            for row in cursor.fetchall():
+                purchased = int(row[3] or 0)
+                processed = int(row[4] or 0)
+                refunded = int(row[5] or 0)
+                items.append({
+                    "product_code": str(row[0]),
+                    "product_name": str(row[1] or ""),
+                    "unit": str(row[2] or ""),
+                    "purchased": purchased,
+                    "processed": processed,
+                    "refunded": refunded,
+                    "remaining": max(purchased - processed, 0),
+                    "original_price": Decimal(str(row[6] or 0)),
+                })
+            return {
+                "invoice_code": invoice_code,
+                "invoice_date": header[0],
+                "discount_rate": discount_rate,
+                "items": items,
+            }
+        finally:
+            cursor.close()
 
     def list_returns(self, start_date, end_date, keyword=""):
         conn = self._connection()
@@ -85,6 +172,98 @@ class ReturnRepository:
             sql += " ORDER BY PDT.NGAY_DOI_TRA DESC, PDT.MAPDT DESC"
             cursor.execute(sql, *params)
             return [tuple(row) for row in cursor.fetchall()]
+        finally:
+            cursor.close()
+
+    def get_return_detail(self, return_code):
+        conn = self._connection()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                SELECT PDT.MAPDT, PDT.NGAY_DOI_TRA, PDT.LY_DO,
+                       PDT.TONG_TIEN_HOAN, PDT.MAHD, PDT.MANV,
+                       COALESCE(NV.TENNV, N''), HD.NGAYLAP
+                FROM dbo.PHIEU_DOI_TRA PDT
+                LEFT JOIN dbo.NHAN_VIEN NV ON NV.MANV = PDT.MANV
+                LEFT JOIN dbo.HOA_DON HD ON HD.MAHD = PDT.MAHD
+                WHERE PDT.MAPDT = ?
+            """, return_code)
+            row = cursor.fetchone()
+            if row is None:
+                raise LookupError("Không tìm thấy phiếu đổi trả.")
+            header = {
+                "mapdt": row[0], "ngay": row[1], "reason": row[2] or "",
+                "refund": row[3] or 0, "mahd": row[4] or "",
+                "manv": row[5] or "", "tennv": row[6] or "",
+                "ngay_hd": row[7],
+            }
+            cursor.execute("""
+                SELECT CT.MASP,
+                       COALESCE(SP.TENSP, N'(Sản phẩm không còn trong danh mục)'),
+                       CT.SOLUONG, CT.TINHTRANGHANG, CT.HINH_THUC_XU_LY
+                FROM dbo.CHI_TIET_DOI_TRA CT
+                LEFT JOIN dbo.SAN_PHAM SP ON SP.MASP = CT.MASP
+                WHERE CT.MAPDT = ?
+                ORDER BY CT.MASP
+            """, return_code)
+            items = []
+            for item in cursor.fetchall():
+                condition, action = item[3], item[4]
+                items.append({
+                    "masp": item[0],
+                    "tensp": item[1] or "",
+                    "quantity": int(item[2] or 0),
+                    "condition": (
+                        "Còn nguyên vẹn" if condition is not None and int(condition) == 1
+                        else "Đã hỏng" if condition is not None else "Chưa ghi nhận"
+                    ),
+                    "action": (
+                        "Đổi sản phẩm cùng mã" if action is not None and int(action) == 1
+                        else "Hoàn tiền" if action is not None else "Chưa ghi nhận"
+                    ),
+                })
+            return {"header": header, "items": items}
+        finally:
+            cursor.close()
+
+
+    @staticmethod
+    def get_stock_in_product_codes(items):
+        """Lấy mã sản phẩm sẽ được cộng tồn khi lập phiếu đổi trả."""
+        codes = {
+            str(item.get("product_code") or "").strip()
+            for item in (items or [])
+            if isinstance(item, dict)
+            and item.get("condition") == 1
+            and item.get("action") == 0
+            and str(item.get("product_code") or "").strip()
+        }
+        return sorted(codes, key=str.casefold)
+
+    def get_deleted_products_to_restore(self, items):
+        """Liệt kê sản phẩm xóa mềm sẽ được nhập lại kho khi hoàn hàng nguyên vẹn."""
+        product_codes = self.get_stock_in_product_codes(items)
+        if not product_codes:
+            return []
+
+        conn = self._connection()
+        cursor = conn.cursor()
+        try:
+            placeholders = ", ".join("?" for _ in product_codes)
+            cursor.execute(f"""
+                SELECT MASP, TENSP
+                FROM dbo.SAN_PHAM
+                WHERE MASP IN ({placeholders})
+                  AND ISNULL(IS_DELETED, 0) = 1
+                ORDER BY TENSP, MASP
+            """, *product_codes)
+            return [
+                {
+                    "product_code": str(row[0]),
+                    "product_name": str(row[1] or ""),
+                }
+                for row in cursor.fetchall()
+            ]
         finally:
             cursor.close()
 
