@@ -21,13 +21,14 @@ from ui.permissions import allowed_pages_for_user
 from ui.phieu_nhap import ImportWindow
 from ui.doi_tra import ReturnWindow
 from ui.khuyen_mai import PromotionWindow
+from ui.kho import InventoryReportWindow
 
 class MainWindow(SidebarNavigationMixin, QMainWindow):
     """Cửa sổ chính quản lý điều hướng, nhóm menu và quyền hiển thị chức năng."""
 
     ROLE_PAGE_ACCESS = {
         "Quản lý": (
-            "home", "products", "authors", "genres", "publishers", "brands",
+            "home", "products", "authors", "genres", "publishers", "brands", "inventory_reports",
         ),
         "Thu ngân": (
             "home", "products",
@@ -36,7 +37,7 @@ class MainWindow(SidebarNavigationMixin, QMainWindow):
             "home", "products", "authors", "genres", "publishers", "brands",
         ),
         "Kế toán": (
-            "home", "products",
+            "home", "products", "inventory_reports",
         ),
     }
 
@@ -78,7 +79,7 @@ class MainWindow(SidebarNavigationMixin, QMainWindow):
             {
                 "key": "inventory",
                 "title": "QUẢN LÝ KHO",
-                "pages": ["products", "suppliers", "imports"],
+                "pages": ["products", "suppliers", "imports", "inventory_reports"],
                 "expanded": True,
             },
             {
@@ -281,6 +282,9 @@ class MainWindow(SidebarNavigationMixin, QMainWindow):
         add_allowed_page(
             "returns", "Đổi trả", lambda: ReturnWindow(self.db)
         )
+        add_allowed_page(
+            "inventory_reports", "Báo cáo kho", lambda: InventoryReportWindow(self.db)
+        )
         # Ghép giao diện
         main_layout.addWidget(sidebar)
         main_layout.addWidget(content)
@@ -301,6 +305,8 @@ class MainWindow(SidebarNavigationMixin, QMainWindow):
             page.load_data()
         elif isinstance(page, ProductWindow):
             page.load_products()
+        elif isinstance(page, InventoryReportWindow):
+            page.load_inventory()
 
     # ==================================================
     # TRANG TỔNG QUAN
