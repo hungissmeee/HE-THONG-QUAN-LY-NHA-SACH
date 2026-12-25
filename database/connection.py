@@ -4,6 +4,8 @@ import os
 
 import pyodbc
 
+from core.password_policy import validate_new_password
+
 
 DB_NAME = "CSDLQLNHASACH"
 
@@ -67,6 +69,7 @@ class Database:
         if not self.username:
             raise Exception("Chưa xác định tài khoản đăng nhập!")
 
+        validate_new_password(new_password)
         temp_conn = None
 
         try:
