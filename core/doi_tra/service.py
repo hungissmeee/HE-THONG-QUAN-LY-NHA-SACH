@@ -46,3 +46,13 @@ class ReturnService:
         if number <= 0:
             raise ValueError(f"{field} phải lớn hơn 0.")
         return number
+
+
+
+    def delete_return(self, return_code, username, is_admin=False):
+        code = str(return_code or "").strip()
+        if not code:
+            raise ValueError("Mã phiếu đổi trả không hợp lệ.")
+        return self.repository.delete_return(
+            code, username, is_admin=is_admin
+        )
