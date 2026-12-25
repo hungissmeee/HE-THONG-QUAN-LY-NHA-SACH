@@ -3,8 +3,6 @@
 from decimal import Decimal
 
 from core.sql_support import resolve_connection, restore_and_activate_product
-from core.doi_tra.calculation import calculate_invoice_refund
-
 
 class ReturnRepository:
     """Đọc/ghi phiếu đổi trả và đảo kho trong transaction."""
