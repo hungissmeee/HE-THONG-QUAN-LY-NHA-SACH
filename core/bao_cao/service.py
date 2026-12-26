@@ -34,3 +34,28 @@ class BaoCaoService:
     def employees(self):
         return self.repository.employees()
 
+    def daily_sales_report(self, start_date, end_date, employee_code=None, keyword=""):
+        start, end = self.validate_dates(start_date, end_date)
+        return self.repository.daily_sales_report(
+            start, end, str(employee_code or "").strip() or None,
+            self._keyword(keyword),
+        )
+
+    def sales_by_period_report(self, start_date, end_date, period="day"):
+        start, end = self.validate_dates(start_date, end_date)
+        if period not in {"day", "month", "year"}:
+            raise ValueError("Kiểu tổng hợp thời gian không hợp lệ.")
+        return self.repository.sales_by_period_report(start, end, period)
+
+    def sales_by_employee_report(self, start_date, end_date, keyword=""):
+        start, end = self.validate_dates(start_date, end_date)
+        return self.repository.sales_by_employee_report(start, end, self._keyword(keyword))
+
+    def sales_by_product_report(self, start_date, end_date, keyword=""):
+        start, end = self.validate_dates(start_date, end_date)
+        return self.repository.sales_by_product_report(start, end, self._keyword(keyword))
+
+    def promotion_report(self, start_date, end_date, keyword=""):
+        start, end = self.validate_dates(start_date, end_date)
+        return self.repository.promotion_report(start, end, self._keyword(keyword))
+

@@ -25,14 +25,91 @@ from ui.table_sort import (
 )
 
 
-REPORTS = {}
+REPORTS = {"daily_sales": {
+        "title": "BÁO CÁO CUỐI NGÀY BÁN HÀNG",
+        "method": "daily_sales_report",
+        "headers": [
+            "Mã chứng từ", "Thời gian", "SL sản phẩm", "Doanh thu",
+            "Giảm giá", "Thực thu", "Tiền hoàn", "Doanh thu sau hoàn",
+            "Nhân viên", "Ca", "Trạng thái", "Loại chứng từ",
+        ],
+        "money_cols": [3, 4, 5, 6, 7],
+        "number_cols": [2],
+        "date_cols": [1],
+        "sum_cols": [2, 3, 4, 5, 6, 7],
+        "search": True,
+    },
+
+
+
+    "sales_time": {
+        "title": "BÁO CÁO BÁN HÀNG THEO THỜI GIAN",
+        "method": "sales_by_period_report",
+        "headers": [
+            "Thời gian", "SL đơn bán", "Tổng tiền hàng",
+            "Giảm giá HĐ", "Doanh số", "Tiền hoàn",
+            "Doanh số sau hoàn theo kỳ",
+        ],
+        "money_cols": [2, 3, 4, 5, 6],
+        "number_cols": [1],
+        "date_cols": [0],
+        "sum_cols": [1, 2, 3, 4, 5, 6],
+        "period": True,
+    },
+
+    "sales_employee": {
+        "title": "BÁO CÁO BÁN HÀNG THEO NHÂN VIÊN",
+        "method": "sales_by_employee_report",
+        "headers": [
+            "Mã NV", "Tên nhân viên", "SL hóa đơn",
+            "Tiền hàng", "Giảm giá", "Doanh số", "Tiền hoàn",
+        ],
+        "money_cols": [3, 4, 5, 6],
+        "number_cols": [2],
+        "sum_cols": [2, 3, 4, 5, 6],
+        "search": True,
+    },
+
+    "sales_product": {
+        "title": "BÁO CÁO BÁN HÀNG THEO SẢN PHẨM",
+        "method": "sales_by_product_report",
+        "headers": [
+            "Mã hàng", "Tên hàng", "ĐVT", "Số lượng bán",
+            "Doanh số bán", "Doanh thu thuần", "Mã vạch", "ISBN",
+            "SL hóa đơn", "SL hoàn tiền", "SL đổi hàng", "Tồn hiện tại",
+        ],
+        "money_cols": [4, 5],
+        "number_cols": [3, 8, 9, 10, 11],
+        "sum_cols": [3, 4, 5, 8, 9, 10],
+        "search": True,
+    },
+    "promotion": {
+        "title": "BÁO CÁO HIỆU QUẢ KHUYẾN MÃI",
+        "method": "promotion_report",
+        "headers": [
+            "Mã khuyến mãi", "Tên chương trình", "Tỷ lệ giảm",
+            "SL hóa đơn", "Tiền hàng", "Tiền giảm", "Doanh số",
+            "Tiền hoàn lũy kế", "Còn lại sau hoàn",
+        ],
+        "money_cols": [4, 5, 6, 7, 8],
+        "number_cols": [3],
+        "percent_cols": [2],
+        "sum_cols": [3, 4, 5, 6, 7, 8],
+        "search": True,
+    },}
 
 
 class ReportCenterPage(QWidget):
     """Trung tâm báo cáo POS với menu xổ xuống, bộ lọc và bảng chứng từ."""
 
     GROUPS = [
-        ("BÁO CÁO BÁN HÀNG", []),
+        ("BÁO CÁO BÁN HÀNG", [
+            ("daily_sales", "Báo cáo cuối ngày"),
+            ("sales_time", "Bán hàng theo thời gian"),
+            ("sales_employee", "Bán hàng theo nhân viên"),
+            ("sales_product", "Bán hàng theo sản phẩm"),
+            ("promotion", "Hiệu quả khuyến mãi"),
+        ]),
         ("BÁO CÁO DOANH THU", []),
         ("BÁO CÁO HÀNG HÓA / KHO", []),
         ("BÁO CÁO NHẬP HÀNG", []),
