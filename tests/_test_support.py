@@ -30,6 +30,9 @@ from ui.san_pham.bieu_mau import ProductFormDialog
 from ui.san_pham.tim_kiem import find_matching_product_codes
 from ui.hoa_don.danh_sach import InvoiceWindow
 from ui.hoa_don.tao_bieu_mau import CreateInvoiceDialog
+from core.doi_tra.repository import ReturnRepository
+from core.doi_tra.service import ReturnService
+from ui.doi_tra.tao_bieu_mau import CreateReturnDialog
 
 _APP = QApplication.instance() or QApplication([])
 

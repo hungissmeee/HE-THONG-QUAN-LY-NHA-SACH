@@ -99,8 +99,8 @@ def calculate_invoice_refund(invoice_items, selected_items, discount_rate):
         selected_codes.add(code)
 
         try:
-            quantity = int(str(item.get("quantity")))
-            action = int(str(item.get("action", 0)))
+            quantity = int(item.get("quantity"))
+            action = int(item.get("action", 0))
         except (TypeError, ValueError):
             raise ValueError(
                 f"Số lượng hoặc hình thức xử lý của {code} không hợp lệ."

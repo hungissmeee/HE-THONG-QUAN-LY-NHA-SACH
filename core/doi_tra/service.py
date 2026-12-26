@@ -4,6 +4,7 @@ from core.doi_tra.repository import ReturnRepository
 from core.doi_tra.calculation import calculate_invoice_refund
 
 
+
 class ReturnService:
     def __init__(self, repository):
         if not isinstance(repository, ReturnRepository):
@@ -40,7 +41,7 @@ class ReturnService:
     @staticmethod
     def _integer(value, field):
         try:
-            number = int(str(value))
+            number = int(value)
         except (TypeError, ValueError):
             raise ValueError(f"{field} phải là số nguyên.")
         if number <= 0:
@@ -102,6 +103,14 @@ class ReturnService:
             username,
             is_admin=is_admin,
             confirmed_restore_codes=confirmed_restore_codes,
+        )
+
+    def delete_return(self, return_code, username, is_admin=False):
+        code = str(return_code or "").strip()
+        if not code:
+            raise ValueError("Mã phiếu đổi trả không hợp lệ.")
+        return self.repository.delete_return(
+            code, username, is_admin=is_admin
         )
 
     @staticmethod

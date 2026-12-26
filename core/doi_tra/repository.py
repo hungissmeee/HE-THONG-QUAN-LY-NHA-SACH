@@ -2,7 +2,7 @@
 
 from decimal import Decimal
 
-from core.sql_support import resolve_connection
+from core.sql_support import resolve_connection, restore_and_activate_product
 from core.doi_tra.calculation import calculate_invoice_refund
 
 
@@ -229,6 +229,33 @@ class ReturnRepository:
             cursor.close()
 
     @staticmethod
+    def build_inventory_reversal_actions(details):
+        """Lập các biến động kho cần đảo khi xóa phiếu đổi trả."""
+        actions = []
+        for detail in details:
+            product_code = str(detail[0] or "").strip()
+            quantity = int(detail[1] or 0)
+            condition = detail[2]
+            action = detail[3]
+            if not product_code or quantity <= 0:
+                raise ValueError(
+                    "Chi tiết đổi trả có mã sản phẩm hoặc số lượng không hợp lệ."
+                )
+            if condition not in (0, 1) or action not in (0, 1):
+                raise ValueError(
+                    f"Chi tiết sản phẩm {product_code} thiếu tình trạng hàng hoặc hình thức xử lý hợp lệ."
+                )
+            if action == 1:
+                if condition != 0:
+                    raise ValueError(
+                        f"Sản phẩm {product_code}: dữ liệu đổi hàng không hợp lệ vì hàng trả không bị hỏng."
+                    )
+                actions.append((product_code, quantity, "ADD"))
+            elif condition == 1:
+                actions.append((product_code, quantity, "SUBTRACT"))
+        return actions
+
+    @staticmethod
     def get_stock_in_product_codes(items):
         """Lấy mã sản phẩm sẽ được cộng tồn khi lập phiếu đổi trả."""
         codes = {
@@ -378,7 +405,7 @@ class ReturnRepository:
             seen = set()
             for line in payload["items"]:
                 product_code = str(line.get("product_code") or "").strip()
-                quantity = int(str(line.get("quantity") or 0))
+                quantity = int(line.get("quantity") or 0)
                 condition = line.get("condition")
                 action = line.get("action")
                 if (
@@ -491,6 +518,80 @@ class ReturnRepository:
                 "total_refund": total_refund,
                 "restored_products": restored_products,
             }
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            cursor.close()
+
+    def delete_return(self, return_code, username, is_admin=False):
+        """Xóa phiếu và đảo đúng biến động kho trong cùng transaction."""
+        conn = self._connection()
+        cursor = conn.cursor()
+        try:
+            cursor.execute(
+                "SELECT CASE WHEN USER_NAME() = N'admin' THEN 1 ELSE 0 END"
+            )
+            admin_row = cursor.fetchone()
+            if admin_row is None or int(admin_row[0] or 0) != 1:
+                raise PermissionError("Chỉ Admin được xóa phiếu đổi trả.")
+
+            cursor.execute("""
+                SELECT MAPDT
+                FROM dbo.PHIEU_DOI_TRA WITH (UPDLOCK, HOLDLOCK)
+                WHERE MAPDT = ?
+            """, return_code)
+            if cursor.fetchone() is None:
+                raise LookupError("Phiếu đổi trả không còn tồn tại.")
+            cursor.execute("""
+                SELECT MASP, SOLUONG, TINHTRANGHANG, HINH_THUC_XU_LY
+                FROM dbo.CHI_TIET_DOI_TRA WITH (UPDLOCK, HOLDLOCK)
+                WHERE MAPDT = ?
+                ORDER BY MASP
+            """, return_code)
+            details = cursor.fetchall()
+            if not details:
+                raise ValueError(
+                    "Phiếu đổi trả không có chi tiết; không thể xác định biến động kho để đảo."
+                )
+
+            actions = self.build_inventory_reversal_actions(details)
+            for product_code, quantity, direction in actions:
+                if direction == "ADD":
+                    # Đảo phiếu đổi hàng có thể hoàn sản phẩm đã bị xóa mềm.
+                    if not restore_and_activate_product(cursor, product_code, quantity):
+                        raise LookupError(
+                            f"Không tìm thấy sản phẩm {product_code}; không thể đảo tồn kho."
+                        )
+                else:
+                    cursor.execute("""
+                        UPDATE dbo.SAN_PHAM
+                        SET SLTON = SLTON - ?
+                        WHERE MASP = ?
+                          AND ISNULL(SLTON, 0) >= ?
+                    """, quantity, product_code, quantity)
+                if cursor.rowcount != 1:
+                    if direction == "SUBTRACT":
+                        raise ValueError(
+                            f"Không thể xóa phiếu vì tồn kho {product_code} hiện không đủ "
+                            f"{quantity} sản phẩm để đảo lần nhập lại. Hãy kiểm tra các giao dịch bán hàng liên quan."
+                        )
+                    raise LookupError(
+                        f"Không tìm thấy sản phẩm {product_code}; không thể đảo tồn kho."
+                    )
+
+            cursor.execute(
+                "DELETE FROM dbo.CHI_TIET_DOI_TRA WHERE MAPDT = ?",
+                return_code,
+            )
+            cursor.execute(
+                "DELETE FROM dbo.PHIEU_DOI_TRA WHERE MAPDT = ?",
+                return_code,
+            )
+            if cursor.rowcount != 1:
+                raise RuntimeError("Không thể xóa đầu phiếu đổi trả.")
+            conn.commit()
+            return True
         except Exception:
             conn.rollback()
             raise

@@ -15,6 +15,7 @@ from ui.table_sort import (
 )
 from .dung_chung import date_text, money
 from .tao_bieu_mau import CreateReturnDialog
+from .chi_tiet import ReturnDetailDialog
 from core.doi_tra.repository import ReturnRepository
 from core.doi_tra.service import ReturnService
 
@@ -161,6 +162,7 @@ class ReturnWindow(QWidget):
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        self.table.cellDoubleClicked.connect(self.open_detail)
         root.addWidget(self.table, 1)
 
         self.total_label = QLabel("Tổng số phiếu đổi trả: 0")
@@ -254,6 +256,40 @@ class ReturnWindow(QWidget):
         except Exception as error:
             QMessageBox.critical(self, "Lỗi tải phiếu đổi trả", str(error))
 
+    def delete_return(self, return_code, parent_dialog=None):
+        if not self.can_delete:
+            QMessageBox.warning(self, "Không có quyền", "Chỉ Admin được xóa phiếu đổi trả.")
+            return False
+        return_code = str(return_code or "").strip()
+        if not return_code:
+            return False
+        dialog_parent = parent_dialog or self
+        answer = QMessageBox.question(
+            dialog_parent, "Xác nhận xóa phiếu đổi trả",
+            f"Bạn có chắc chắn muốn xóa phiếu {return_code}?\n\n"
+            "Hệ thống sẽ xóa phiếu và chi tiết, đồng thời đảo biến động tồn kho. "
+            "Sản phẩm được cộng tồn (nếu đã xóa mềm) sẽ được khôi phục trạng thái hoạt động. "
+            "Khoản tiền đã hoàn thực tế cho khách không tự được thu hồi.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return False
+        try:
+            self.service.delete_return(
+                return_code, self.username, is_admin=self.is_admin
+            )
+            QMessageBox.information(
+                dialog_parent, "Thành công",
+                f"Đã xóa phiếu {return_code} và đảo tồn kho. "
+                "Sản phẩm được cộng tồn đã được khôi phục trạng thái hoạt động nếu cần."
+            )
+            self.load_returns()
+            return True
+        except Exception as error:
+            QMessageBox.critical(dialog_parent, "Không thể xóa phiếu đổi trả", f"{error}\n\nGiao dịch đã được hoàn tác.")
+            self.load_returns()
+            return False
 
     def open_create_dialog(self):
         """Mở form lập phiếu và tải lại danh sách sau khi lưu."""
@@ -266,3 +302,23 @@ class ReturnWindow(QWidget):
                 self.load_returns()
         except Exception as error:
             QMessageBox.critical(self, "Không thể mở chức năng đổi trả", str(error))
+
+    def open_detail(self, row, _column=0):
+        """Mở hộp thoại chi tiết phiếu đang chọn."""
+        if not self.can_view or row < 0:
+            return
+        cell = self.table.item(row, 0)
+        if cell is None:
+            return
+        return_code = str(cell.data(Qt.ItemDataRole.UserRole) or cell.text()).strip()
+        try:
+            dialog = ReturnDetailDialog(
+                self.db,
+                return_code,
+                self,
+                on_delete=self.delete_return if self.can_delete else None,
+            )
+            dialog.exec()
+            self.load_returns()
+        except Exception as error:
+            QMessageBox.critical(self, "Lỗi chi tiết phiếu đổi trả", str(error))
