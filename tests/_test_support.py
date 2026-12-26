@@ -33,6 +33,8 @@ from ui.hoa_don.tao_bieu_mau import CreateInvoiceDialog
 from core.doi_tra.repository import ReturnRepository
 from core.doi_tra.service import ReturnService
 from ui.doi_tra.tao_bieu_mau import CreateReturnDialog
+from core.bao_cao.repository import BaoCaoRepository
+from core.bao_cao.service import BaoCaoService
 
 _APP = QApplication.instance() or QApplication([])
 
