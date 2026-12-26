@@ -15,6 +15,7 @@ from ui.table_sort import (
 )
 from .dung_chung import date_text, money
 from .chi_tiet import ReturnDetailDialog
+from .tao_bieu_mau import CreateReturnDialog
 from core.doi_tra.repository import ReturnRepository
 from core.doi_tra.service import ReturnService
 
@@ -71,6 +72,13 @@ class ReturnWindow(QWidget):
         title.setStyleSheet("font-size: 20px; font-weight: bold;")
         top.addWidget(title)
         top.addStretch()
+
+        self.create_button = QPushButton("+ Lập phiếu đổi trả")
+        self.create_button.setProperty("buttonRole", "primary")
+        self.create_button.setObjectName("primaryButton")
+        self.create_button.setVisible(self.can_manage)
+        self.create_button.clicked.connect(self.open_create_dialog)
+        top.addWidget(self.create_button)
 
         refresh_button = QPushButton("Làm mới")
         refresh_button.clicked.connect(self.load_returns)
@@ -302,3 +310,14 @@ class ReturnWindow(QWidget):
             self.load_returns()
         except Exception as error:
             QMessageBox.critical(self, "Lỗi chi tiết phiếu đổi trả", str(error))
+    def open_create_dialog(self):
+        """Mở form lập phiếu và tải lại danh sách sau khi lưu."""
+        if not self.can_manage:
+            QMessageBox.warning(self, "Không có quyền", "Chỉ Quản lý được xử lý đổi trả.")
+            return
+        try:
+            dialog = CreateReturnDialog(self.db, self)
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                self.load_returns()
+        except Exception as error:
+            QMessageBox.critical(self, "Không thể mở chức năng đổi trả", str(error))

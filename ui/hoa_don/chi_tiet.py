@@ -176,6 +176,7 @@ class InvoiceDetailDialog(QDialog):
 
         root.addWidget(self.table, 1)
 
+        subtotal, discount, total, change = self._totals()
         summary = QGroupBox("Thanh toán")
         summary_form = QFormLayout(summary)
         summary_form.addRow(
@@ -203,6 +204,30 @@ class InvoiceDetailDialog(QDialog):
         buttons.addWidget(print_button)
         buttons.addWidget(close_button)
         root.addLayout(buttons)
+
+        if self.on_cancel is not None and self.header["status"] == 1:
+            cancel_button = QPushButton("Hủy hóa đơn")
+            cancel_button.setObjectName("dangerButton")
+            cancel_button.clicked.connect(self.cancel_invoice)
+            buttons.addWidget(cancel_button)
+
+        print_button = QPushButton("In hóa đơn")
+        print_button.clicked.connect(self.print_invoice)
+        close_button = QPushButton("Đóng")
+        close_button.clicked.connect(self.reject)
+        buttons.addWidget(print_button)
+        buttons.addWidget(close_button)
+        root.addLayout(buttons)
+
+    def cancel_invoice(self):
+        """Gọi quy trình hủy hóa đơn có kiểm tra quyền và transaction của trang danh sách."""
+        if self.on_cancel is None:
+            return
+        callback = self.on_cancel
+        self.accept()
+        callback()
+
+
 
     def _build_print_html(self):
         """Tạo mẫu hóa đơn nhiệt 80 mm, đơn giá đã bao gồm VAT."""
