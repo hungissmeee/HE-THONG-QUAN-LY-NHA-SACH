@@ -17,6 +17,7 @@ from ui.hoa_don import InvoiceWindow
 from ui.ca_lam_viec import ShiftWindow
 from ui.nha_cung_cap import SupplierWindow
 from ui.danh_muc import CatalogPage
+from ui.bao_cao import ReportCenterPage
 from ui.permissions import allowed_pages_for_user
 from ui.phieu_nhap import ImportWindow
 from ui.doi_tra import ReturnWindow
@@ -85,6 +86,12 @@ class MainWindow(SidebarNavigationMixin, QMainWindow):
                 "key": "catalogs",
                 "title": "QUẢN LÝ DANH MỤC",
                 "pages": ["authors", "genres", "publishers", "brands"],
+                "expanded": False,
+            },
+            {
+                "key": "reports",
+                "title": "BÁO CÁO",
+                "pages": ["report_center"],
                 "expanded": False,
             },
             {
@@ -280,6 +287,10 @@ class MainWindow(SidebarNavigationMixin, QMainWindow):
         )
         add_allowed_page(
             "returns", "Đổi trả", lambda: ReturnWindow(self.db)
+        )
+        add_allowed_page(
+            "report_center", "Trung tâm báo cáo",
+            lambda: ReportCenterPage(self.db)
         )
         # Ghép giao diện
         main_layout.addWidget(sidebar)
