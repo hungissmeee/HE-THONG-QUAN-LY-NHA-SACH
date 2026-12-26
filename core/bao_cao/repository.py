@@ -332,3 +332,270 @@ class BaoCaoRepository:
             WHERE 1 = 1 {search_sql}
             ORDER BY S.DOAN_SO DESC, S.TENKM
         """, tuple(params))
+    def current_inventory_report(self, threshold=5, status="all", keyword=""):
+        status_sql = ""
+        params = [threshold]
+        if status == "low":
+            status_sql = " AND COALESCE(SP.SLTON, 0) > 0 AND SP.SLTON <= ?"
+            params.append(threshold)
+        elif status == "out":
+            status_sql = " AND COALESCE(SP.SLTON, 0) <= 0"
+        search_sql = ""
+        if keyword:
+            search_sql = """
+                AND (SP.MASP LIKE ? OR SP.TENSP LIKE ? OR SP.BARCODE LIKE ?)
+            """
+            params.extend([f"%{keyword}%"] * 3)
+        return self._fetch_all(f"""
+            SELECT ROW_NUMBER() OVER (
+                    ORDER BY COALESCE(SP.TENSP, N''), SP.MASP
+                ) AS STT,
+                SP.MASP, COALESCE(SP.TENSP, N''),
+                COALESCE(SP.DVT, N''), COALESCE(SP.SLTON, 0),
+                COALESCE(SP.SLTON, 0) * COALESCE(SP.GIANHAP, 0),
+                COALESCE(SP.GIANHAP, 0), COALESCE(SP.GIABAN, 0),
+                COALESCE(SP.BARCODE, N''),
+                CASE WHEN COALESCE(SP.SLTON, 0) <= 0 THEN N'Hết hàng'
+                     WHEN SP.SLTON <= ? THEN N'Sắp hết' ELSE N'Còn hàng' END
+            FROM dbo.SAN_PHAM SP
+            WHERE COALESCE(SP.IS_DELETED, 0) = 0
+              {status_sql}
+              {search_sql}
+            ORDER BY COALESCE(SP.TENSP, N''), SP.MASP
+        """, tuple(params))
+
+    @staticmethod
+    def _stock_movements_cte():
+        """
+        Dựng sổ biến động kho theo đúng ngày phát sinh từng chứng từ.
+
+        Nhập: chỉ phiếu nhập hợp lệ.
+        Xuất: hóa đơn hợp lệ; phiếu đổi trả được ghi nhận riêng theo ngày xử lý:
+          - Hàng nguyên vẹn hoàn tiền: giảm lượng xuất ròng (nhập lại tồn).
+          - Hàng hỏng hoàn tiền: không giảm xuất vì hàng không quay lại tồn.
+          - Đổi hàng: tính sản phẩm mới giao cho khách vào lượng xuất.
+        """
+        return """
+            WITH Bounds AS (
+                SELECT CONVERT(date, ?) AS START_DATE,
+                       DATEADD(day, 1, CONVERT(date, ?)) AS END_EXCLUSIVE
+            ),
+            Movements AS (
+                SELECT CT.MASP, PN.NGAYNHAP AS NGAY, PN.MAPN AS CHUNG_TU,
+                    N'Phiếu nhập' AS LOAI_CHUNG_TU, N'Nhập hàng' AS LOAI,
+                    SUM(COALESCE(CT.SOLUONG, 0)) AS SL_NHAP,
+                    SUM(COALESCE(CT.SOLUONG, 0)
+                        * COALESCE(CT.DONGIA, 0)) AS GT_NHAP,
+                    CAST(0 AS BIGINT) AS SL_XUAT,
+                    CAST(0 AS DECIMAL(18, 2)) AS GT_XUAT
+                FROM dbo.PHIEU_NHAP PN
+                INNER JOIN dbo.CHI_TIET_PHIEU_NHAP CT
+                    ON CT.MAPN = PN.MAPN
+                WHERE ISNULL(PN.TRANGTHAI, 1) = 1
+                GROUP BY CT.MASP, PN.NGAYNHAP, PN.MAPN
+
+                UNION ALL
+
+                SELECT CT.MASP, HD.NGAYLAP, HD.MAHD,
+                    N'Hóa đơn' AS LOAI_CHUNG_TU, N'Bán hàng' AS LOAI,
+                    CAST(0 AS BIGINT) AS SL_NHAP,
+                    CAST(0 AS DECIMAL(18, 2)) AS GT_NHAP,
+                    SUM(COALESCE(CT.SOLUONG, 0)) AS SL_XUAT,
+                    SUM(COALESCE(CT.SOLUONG, 0)
+                        * COALESCE(CT.GIAVON, 0)) AS GT_XUAT
+                FROM dbo.HOA_DON HD
+                INNER JOIN dbo.CHI_TIET_HOA_DON CT
+                    ON CT.MAHD = HD.MAHD
+                WHERE HD.TRANGTHAI = 1
+                GROUP BY CT.MASP, HD.NGAYLAP, HD.MAHD
+
+                UNION ALL
+
+                SELECT CTDT.MASP, PDT.NGAY_DOI_TRA, PDT.MAPDT,
+                    N'Phiếu đổi trả' AS LOAI_CHUNG_TU,
+                    N'Đối trừ hàng trả / xuất hàng đổi' AS LOAI,
+                    CAST(0 AS BIGINT) AS SL_NHAP,
+                    CAST(0 AS DECIMAL(18, 2)) AS GT_NHAP,
+                    (
+                        SUM(CASE
+                            WHEN CTDT.HINH_THUC_XU_LY = 1
+                            THEN COALESCE(CTDT.SOLUONG, 0) ELSE 0
+                        END)
+                        - SUM(CASE
+                            WHEN CTDT.HINH_THUC_XU_LY = 0
+                             AND CTDT.TINHTRANGHANG = 1
+                            THEN COALESCE(CTDT.SOLUONG, 0) ELSE 0
+                        END)
+                    ) AS SL_XUAT,
+                    (
+                        SUM(CASE
+                            WHEN CTDT.HINH_THUC_XU_LY = 1
+                            THEN COALESCE(CTDT.SOLUONG, 0) ELSE 0
+                        END)
+                        - SUM(CASE
+                            WHEN CTDT.HINH_THUC_XU_LY = 0
+                             AND CTDT.TINHTRANGHANG = 1
+                            THEN COALESCE(CTDT.SOLUONG, 0) ELSE 0
+                        END)
+                    ) * COALESCE(CTHD.GIAVON, 0) AS GT_XUAT
+                FROM dbo.PHIEU_DOI_TRA PDT
+                INNER JOIN dbo.CHI_TIET_DOI_TRA CTDT
+                    ON CTDT.MAPDT = PDT.MAPDT
+                INNER JOIN dbo.CHI_TIET_HOA_DON CTHD
+                    ON CTHD.MAHD = PDT.MAHD AND CTHD.MASP = CTDT.MASP
+                GROUP BY CTDT.MASP, PDT.NGAY_DOI_TRA, PDT.MAPDT, CTHD.GIAVON
+            )
+        """
+
+    def stock_movement_report(self, start_date, end_date, keyword=""):
+        search_sql = ""
+        params = [start_date, end_date]
+        if keyword:
+            search_sql = """
+                AND (SP.MASP LIKE ? OR SP.TENSP LIKE ? OR SP.BARCODE LIKE ?)
+            """
+            params.extend([f"%{keyword}%"] * 3)
+        sql = self._stock_movements_cte() + f"""
+            , MovementSummary AS (
+                SELECT M.MASP,
+                    SUM(CASE WHEN M.NGAY < B.START_DATE
+                        THEN M.SL_NHAP - M.SL_XUAT ELSE 0 END) AS TON_DAU,
+                    SUM(CASE
+                        WHEN M.NGAY >= B.START_DATE AND M.NGAY < B.END_EXCLUSIVE
+                        THEN M.SL_NHAP ELSE 0 END) AS SL_NHAP,
+                    SUM(CASE
+                        WHEN M.NGAY >= B.START_DATE AND M.NGAY < B.END_EXCLUSIVE
+                        THEN M.GT_NHAP ELSE 0 END) AS GT_NHAP,
+                    SUM(CASE
+                        WHEN M.NGAY >= B.START_DATE AND M.NGAY < B.END_EXCLUSIVE
+                        THEN M.SL_XUAT ELSE 0 END) AS SL_XUAT,
+                    SUM(CASE
+                        WHEN M.NGAY >= B.START_DATE AND M.NGAY < B.END_EXCLUSIVE
+                        THEN M.GT_XUAT ELSE 0 END) AS GT_XUAT
+                FROM Movements M
+                CROSS JOIN Bounds B
+                GROUP BY M.MASP
+            )
+            SELECT SP.MASP, COALESCE(SP.TENSP, N''), COALESCE(SP.DVT, N''),
+                COALESCE(M.TON_DAU, 0),
+                COALESCE(M.TON_DAU, 0) * COALESCE(SP.GIANHAP, 0),
+                COALESCE(M.SL_NHAP, 0), COALESCE(M.GT_NHAP, 0),
+                COALESCE(M.SL_XUAT, 0), COALESCE(M.GT_XUAT, 0),
+                COALESCE(M.TON_DAU, 0)
+                    + COALESCE(M.SL_NHAP, 0)
+                    - COALESCE(M.SL_XUAT, 0),
+                (
+                    COALESCE(M.TON_DAU, 0)
+                    + COALESCE(M.SL_NHAP, 0)
+                    - COALESCE(M.SL_XUAT, 0)
+                ) * COALESCE(SP.GIANHAP, 0)
+            FROM dbo.SAN_PHAM SP
+            LEFT JOIN MovementSummary M ON M.MASP = SP.MASP
+            WHERE (COALESCE(SP.IS_DELETED, 0) = 0 OR M.MASP IS NOT NULL)
+            {search_sql}
+            ORDER BY SP.TENSP, SP.MASP
+        """
+        return self._fetch_all(sql, tuple(params))
+
+    def stock_card_report(self, start_date, end_date, keyword=""):
+        search_sql = ""
+        params = [start_date, end_date]
+        if keyword:
+            search_sql = """
+                AND (A.MASP LIKE ? OR A.TENSP LIKE ? OR A.BARCODE LIKE ?)
+            """
+            params.extend([f"%{keyword}%"] * 3)
+        sql = self._stock_movements_cte() + f"""
+            , Opening AS (
+                SELECT SP.MASP,
+                    COALESCE(SUM(CASE WHEN M.NGAY < B.START_DATE
+                        THEN M.SL_NHAP - M.SL_XUAT ELSE 0 END), 0) AS TON_DAU
+                FROM dbo.SAN_PHAM SP
+                CROSS JOIN Bounds B
+                LEFT JOIN Movements M ON M.MASP = SP.MASP
+                GROUP BY SP.MASP
+            ),
+            PeriodMovements AS (
+                SELECT M.*
+                FROM Movements M
+                CROSS JOIN Bounds B
+                WHERE M.NGAY >= B.START_DATE
+                  AND M.NGAY < B.END_EXCLUSIVE
+            ),
+            RunningMovements AS (
+                SELECT P.*,
+                    O.TON_DAU + SUM(P.SL_NHAP - P.SL_XUAT) OVER (
+                        PARTITION BY P.MASP
+                        ORDER BY P.NGAY, P.CHUNG_TU, P.LOAI_CHUNG_TU
+                        ROWS UNBOUNDED PRECEDING
+                    ) AS TON_SAU
+                FROM PeriodMovements P
+                INNER JOIN Opening O ON O.MASP = P.MASP
+            ),
+            AllRows AS (
+                SELECT SP.MASP, COALESCE(SP.TENSP, N'') AS TENSP,
+                    CAST(NULL AS DATETIME) AS NGAY,
+                    CAST(NULL AS VARCHAR(20)) AS CHUNG_TU,
+                    CAST(N'' AS NVARCHAR(100)) AS LOAI_CHUNG_TU,
+                    N'Số dư đầu kỳ' AS DIEN_GIAI,
+                    COALESCE(SP.DVT, N'') AS DVT,
+                    COALESCE(SP.GIANHAP, 0) AS DON_GIA,
+                    CAST(0 AS BIGINT) AS SL_NHAP,
+                    CAST(0 AS DECIMAL(18, 2)) AS GT_NHAP,
+                    CAST(0 AS BIGINT) AS SL_XUAT,
+                    CAST(0 AS DECIMAL(18, 2)) AS GT_XUAT,
+                    O.TON_DAU AS TON_SAU,
+                    O.TON_DAU * COALESCE(SP.GIANHAP, 0) AS GT_TON,
+                    COALESCE(SP.BARCODE, N'') AS BARCODE,
+                    0 AS SORT_ORDER
+                FROM Opening O
+                INNER JOIN dbo.SAN_PHAM SP ON SP.MASP = O.MASP
+                WHERE (
+                    COALESCE(SP.IS_DELETED, 0) = 0
+                    OR EXISTS (
+                        SELECT 1 FROM Movements M WHERE M.MASP = SP.MASP
+                    )
+                )
+                  -- Chỉ hiển thị sản phẩm có ít nhất một chứng từ trong kỳ.
+                  -- Dòng số dư đầu kỳ vẫn được giữ cho sản phẩm có phát sinh.
+                  AND EXISTS (
+                      SELECT 1
+                      FROM PeriodMovements PM
+                      WHERE PM.MASP = SP.MASP
+                        AND NULLIF(
+                            LTRIM(RTRIM(CONVERT(nvarchar(100), PM.CHUNG_TU))),
+                            N''
+                        ) IS NOT NULL
+                  )
+
+                UNION ALL
+
+                SELECT P.MASP, COALESCE(SP.TENSP, N''),
+                    P.NGAY, P.CHUNG_TU, P.LOAI_CHUNG_TU, P.LOAI,
+                    COALESCE(SP.DVT, N''),
+                    CASE
+                        WHEN P.SL_NHAP > 0 THEN P.GT_NHAP / NULLIF(P.SL_NHAP, 0)
+                        WHEN P.SL_XUAT > 0 THEN P.GT_XUAT / NULLIF(P.SL_XUAT, 0)
+                        ELSE COALESCE(SP.GIANHAP, 0)
+                    END,
+                    P.SL_NHAP, P.GT_NHAP, P.SL_XUAT, P.GT_XUAT,
+                    P.TON_SAU,
+                    P.TON_SAU * COALESCE(SP.GIANHAP, 0),
+                    COALESCE(SP.BARCODE, N''),
+                    1 AS SORT_ORDER
+                FROM RunningMovements P
+                INNER JOIN dbo.SAN_PHAM SP ON SP.MASP = P.MASP
+                WHERE NULLIF(
+                    LTRIM(RTRIM(CONVERT(nvarchar(100), P.CHUNG_TU))),
+                    N''
+                ) IS NOT NULL
+            )
+            SELECT A.MASP, A.TENSP, A.NGAY, A.CHUNG_TU,
+                A.LOAI_CHUNG_TU, A.DIEN_GIAI, A.DVT, A.DON_GIA,
+                A.SL_NHAP, A.GT_NHAP, A.SL_XUAT, A.GT_XUAT,
+                A.TON_SAU, A.GT_TON
+            FROM AllRows A
+            WHERE 1 = 1 {search_sql}
+            ORDER BY A.MASP, A.SORT_ORDER, A.NGAY, A.CHUNG_TU, A.LOAI_CHUNG_TU
+        """
+        return self._fetch_all(sql, tuple(params))
