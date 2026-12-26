@@ -59,3 +59,24 @@ class BaoCaoService:
         start, end = self.validate_dates(start_date, end_date)
         return self.repository.promotion_report(start, end, self._keyword(keyword))
 
+    def current_inventory_report(self, threshold=5, status="all", keyword=""):
+        try:
+            threshold = int(threshold)
+        except (TypeError, ValueError):
+            raise ValueError("Ngưỡng sắp hết hàng phải là số nguyên.")
+        if threshold < 1 or threshold > 100000:
+            raise ValueError("Ngưỡng sắp hết hàng phải từ 1 đến 100000.")
+        if status not in {"all", "low", "out"}:
+            raise ValueError("Tình trạng tồn kho không hợp lệ.")
+        return self.repository.current_inventory_report(
+            threshold, status, self._keyword(keyword)
+        )
+
+    def stock_movement_report(self, start_date, end_date, keyword=""):
+        start, end = self.validate_dates(start_date, end_date)
+        return self.repository.stock_movement_report(start, end, self._keyword(keyword))
+
+    def stock_card_report(self, start_date, end_date, keyword=""):
+        start, end = self.validate_dates(start_date, end_date)
+        return self.repository.stock_card_report(start, end, self._keyword(keyword))
+

@@ -40,8 +40,6 @@ REPORTS = {"daily_sales": {
         "search": True,
     },
 
-
-
     "sales_time": {
         "title": "BÁO CÁO BÁN HÀNG THEO THỜI GIAN",
         "method": "sales_by_period_report",
@@ -83,6 +81,7 @@ REPORTS = {"daily_sales": {
         "sum_cols": [3, 4, 5, 8, 9, 10],
         "search": True,
     },
+
     "promotion": {
         "title": "BÁO CÁO HIỆU QUẢ KHUYẾN MÃI",
         "method": "promotion_report",
@@ -96,7 +95,70 @@ REPORTS = {"daily_sales": {
         "percent_cols": [2],
         "sum_cols": [3, 4, 5, 6, 7, 8],
         "search": True,
-    },}
+    },
+
+    "current_inventory": {
+        "title": "BÁO CÁO TỒN KHO HIỆN TẠI",
+        "method": "current_inventory_report",
+        "headers": [
+            "STT", "Mã hàng", "Tên hàng hóa", "ĐVT", "Số lượng tồn",
+            "Giá trị tồn*", "Giá nhập hiện tại", "Giá bán", "Mã vạch",
+            "Tình trạng",
+        ],
+        "money_cols": [5, 6, 7],
+        "number_cols": [0, 4],
+        "sum_cols": [4, 5],
+        "search": True,
+        "stock_filter": True,
+        "no_date": True,
+    },
+
+    "stock_movement": {
+        "title": "BÁO CÁO NHẬP – XUẤT – TỒN KHO",
+        "method": "stock_movement_report",
+        "headers": [
+            "Mã hàng", "Tên hàng", "ĐVT",
+            "Số lượng", "Giá trị*",
+            "Số lượng", "Giá trị",
+            "Số lượng", "Giá trị*",
+            "Số lượng", "Giá trị*",
+        ],
+        "number_cols": [3, 5, 7, 9],
+        "money_cols": [4, 6, 8, 10],
+        "sum_cols": list(range(3, 11)),
+        "group_headers": [
+            (0, 2, "Thông tin hàng hóa"),
+            (3, 4, "Đầu kỳ"),
+            (5, 6, "Nhập kho trong kỳ"),
+            (7, 8, "Xuất kho trong kỳ"),
+            (9, 10, "Cuối kỳ"),
+        ],
+        "search": True,
+    },
+
+    "stock_card": {
+        "title": "BÁO CÁO XUẤT NHẬP TỒN CHI TIẾT (THẺ KHO)",
+        "method": "stock_card_report",
+        "headers": [
+            "Mã hàng", "Tên hàng", "Ngày chứng từ", "Số chứng từ",
+            "Loại chứng từ", "Diễn giải", "ĐVT", "Đơn giá",
+            "Số lượng", "Giá trị", "Số lượng", "Giá trị",
+            "Số lượng", "Giá trị*",
+        ],
+        "number_cols": [8, 10, 12],
+        "money_cols": [7, 9, 11, 13],
+        "date_cols": [2],
+        "sum_cols": [8, 9, 10, 11],
+        "group_headers": [
+            (0, 1, "Thông tin hàng hóa"),
+            (2, 7, "Thông tin chứng từ"),
+            (8, 9, "Nhập kho"),
+            (10, 11, "Xuất kho"),
+            (12, 13, "Tồn kho"),
+        ],
+        "search": True,
+    }
+}
 
 
 class ReportCenterPage(QWidget):
@@ -110,11 +172,11 @@ class ReportCenterPage(QWidget):
             ("sales_product", "Bán hàng theo sản phẩm"),
             ("promotion", "Hiệu quả khuyến mãi"),
         ]),
-        ("BÁO CÁO DOANH THU", []),
-        ("BÁO CÁO HÀNG HÓA / KHO", []),
-        ("BÁO CÁO NHẬP HÀNG", []),
-        ("BÁO CÁO ĐỔI TRẢ", []),
-        ("BÁO CÁO CA LÀM VIỆC", []),
+        ("BÁO CÁO HÀNG HÓA / KHO", [
+            ("stock_movement", "Báo cáo nhập xuất tồn"),
+            ("stock_card", "Xuất nhập tồn chi tiết"),
+            ("current_inventory", "Tồn kho hiện tại"),
+        ])
     ]
 
     def __init__(self, db, parent=None):
