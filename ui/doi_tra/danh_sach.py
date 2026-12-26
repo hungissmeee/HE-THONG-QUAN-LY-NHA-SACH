@@ -14,8 +14,8 @@ from ui.table_sort import (
     populate_table_in_batches,
 )
 from .dung_chung import date_text, money
-from .chi_tiet import ReturnDetailDialog
 from .tao_bieu_mau import CreateReturnDialog
+from .chi_tiet import ReturnDetailDialog
 from core.doi_tra.repository import ReturnRepository
 from core.doi_tra.service import ReturnService
 
@@ -291,6 +291,18 @@ class ReturnWindow(QWidget):
             self.load_returns()
             return False
 
+    def open_create_dialog(self):
+        """Mở form lập phiếu và tải lại danh sách sau khi lưu."""
+        if not self.can_manage:
+            QMessageBox.warning(self, "Không có quyền", "Chỉ Quản lý được xử lý đổi trả.")
+            return
+        try:
+            dialog = CreateReturnDialog(self.db, self)
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                self.load_returns()
+        except Exception as error:
+            QMessageBox.critical(self, "Không thể mở chức năng đổi trả", str(error))
+
     def open_detail(self, row, _column=0):
         """Mở hộp thoại chi tiết phiếu đang chọn."""
         if not self.can_view or row < 0:
@@ -310,14 +322,3 @@ class ReturnWindow(QWidget):
             self.load_returns()
         except Exception as error:
             QMessageBox.critical(self, "Lỗi chi tiết phiếu đổi trả", str(error))
-    def open_create_dialog(self):
-        """Mở form lập phiếu và tải lại danh sách sau khi lưu."""
-        if not self.can_manage:
-            QMessageBox.warning(self, "Không có quyền", "Chỉ Quản lý được xử lý đổi trả.")
-            return
-        try:
-            dialog = CreateReturnDialog(self.db, self)
-            if dialog.exec() == QDialog.DialogCode.Accepted:
-                self.load_returns()
-        except Exception as error:
-            QMessageBox.critical(self, "Không thể mở chức năng đổi trả", str(error))
